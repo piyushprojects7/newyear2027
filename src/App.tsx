@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
-import { ArrowDownRight, ArrowRight } from 'lucide-react';
-import { FireworksSky } from './components/FireworksSky';
+import { ArrowDownRight, ArrowRight, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { MidnightAmbient, type FireworksControls } from './components/MidnightAmbient';
 import { SparklesText } from './components/SparklesText';
+import { DoodleIntro } from './components/DoodleIntro';
 import { ShareBuilder } from './components/ShareBuilder';
 import { Footer } from './components/Footer';
 import {
@@ -13,17 +14,21 @@ import {
   getNewYearNumber,
   type GreetingData,
 } from './utils/chain';
+import { sound } from './utils/sound';
+import { vibrate } from './utils/haptics';
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 
-export function App() {
+function App() {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const scrollProgressRef = useRef(0);
-  const pulseRef = useRef(0);
+  const fireworksRef = useRef<FireworksControls | null>(null);
 
   const [greeting, setGreeting] = useState<GreetingData>(() => getGreetingFromUrl());
-  const [scrolled, setScrolled] = useState(false);
+  const [showIntro, setShowIntro] = useState(true);
+  const [soundOn, setSoundOn] = useState(() => sound.isEnabled());
   const year = getNewYearNumber();
 
   useEffect(() => {
@@ -32,11 +37,58 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  // Unlock Web Audio on the first user gesture (browser autoplay policy).
+  // Covers desktop pointers, touch screens, keyboard and older mobile Safari.
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 36);
-    onScroll();
+    const unlock = () => sound.unlock();
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('touchend', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true });
+    window.addEventListener('click', unlock, { capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('touchend', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+      window.removeEventListener('click', unlock, { capture: true });
+    };
+  }, []);
+
+  // Zero-re-render passive scroll listener driving header state, progress rail, and canvas parallax
+  useEffect(() => {
+    let ticking = false;
+
+    const updateScroll = () => {
+      ticking = false;
+      const scrollY = window.scrollY;
+      const maxScroll = Math.max(
+        1,
+        document.documentElement.scrollHeight - window.innerHeight
+      );
+      const progress = Math.min(Math.max(scrollY / maxScroll, 0), 1);
+      scrollProgressRef.current = progress;
+
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${progress})`;
+      }
+      if (headerRef.current) {
+        headerRef.current.classList.toggle('topbar--scrolled', scrollY > 32);
+      }
+    };
+
+    const onScroll = () => {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(updateScroll);
+      }
+    };
+
+    updateScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
   }, []);
 
   useEffect(() => {
@@ -49,53 +101,40 @@ export function App() {
     () => {
       const mm = gsap.matchMedia();
 
-      ScrollTrigger.create({
-        trigger: rootRef.current,
-        start: 'top top',
-        end: 'bottom bottom',
-        scrub: 0.2,
-        onUpdate: (self) => {
-          scrollProgressRef.current = self.progress;
-          if (progressBarRef.current) {
-            progressBarRef.current.style.transform = `scaleX(${self.progress})`;
-          }
-        },
-      });
-
       mm.add('(prefers-reduced-motion: no-preference)', () => {
         gsap.from('.hero-stagger', {
-          y: 28,
+          y: 26,
           opacity: 0,
-          duration: 0.85,
-          stagger: 0.09,
+          duration: 0.78,
+          stagger: 0.085,
           ease: 'power3.out',
-          clearProps: 'transform',
+          clearProps: 'transform,opacity',
         });
 
         gsap.from('.wish-reveal', {
-          y: 24,
+          y: 26,
           opacity: 0,
-          duration: 0.65,
+          duration: 0.68,
           stagger: 0.1,
-          ease: 'power2.out',
+          ease: 'power3.out',
           clearProps: 'transform,opacity',
           scrollTrigger: {
             trigger: '.wish-spread',
-            start: 'top 86%',
+            start: 'top 92%',
             once: true,
           },
         });
 
         gsap.from('.studio-reveal', {
-          y: 22,
+          y: 26,
           opacity: 0,
-          duration: 0.6,
+          duration: 0.68,
           stagger: 0.1,
-          ease: 'power2.out',
+          ease: 'power3.out',
           clearProps: 'transform,opacity',
           scrollTrigger: {
             trigger: '.share-studio',
-            start: 'top 88%',
+            start: 'top 92%',
             once: true,
           },
         });
@@ -114,56 +153,99 @@ export function App() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const handleNav = (id: string) => {
+    sound.playClick();
+    scrollToSection(id);
+  };
+
+  const handleToggleSound = () => {
+    const next = !soundOn;
+    sound.setEnabled(next);
+    setSoundOn(next);
+  };
+
+  const handleLaunchFireworks = () => {
+    sound.unlock();
+    vibrate([10, 24, 12]);
+    fireworksRef.current?.finale();
+  };
+
+  const handleCelebrate = () => {
+    fireworksRef.current?.finale();
+  };
+
   const handlePreviewGreeting = (url: string) => {
     const parsed = new URL(url);
     window.history.pushState({}, '', `${parsed.pathname}${parsed.search}`);
     setGreeting(getGreetingFromUrl(parsed.search));
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const triggerSparkPulse = () => {
-    pulseRef.current = 1.0;
+    window.setTimeout(() => fireworksRef.current?.finale(), 420);
   };
 
   const marqueeText = greeting.isPersonalized
     ? `Happy New Year ${year} ✦ Made for ${greeting.to} ✦ Pass the wish forward ✦ `
     : `Happy New Year ${year} ✦ Personalize it for a friend ✦ Made to share ✦ `;
 
+  const handleIntroComplete = () => {
+    setShowIntro(false);
+    sound.playCelebration();
+    vibrate([14, 34, 22]);
+    window.setTimeout(() => fireworksRef.current?.finale(), 180);
+  };
+
   return (
     <div ref={rootRef} className="page-root">
-      <FireworksSky scrollProgressRef={scrollProgressRef} pulseRef={pulseRef} year={year} />
+      {showIntro && (
+        <DoodleIntro
+          recipientName={recipientDisplay}
+          senderName={greeting.from}
+          year={year}
+          onEnter={handleIntroComplete}
+        />
+      )}
+
+      <MidnightAmbient
+        scrollProgressRef={scrollProgressRef}
+        controlsRef={fireworksRef}
+        year={year}
+      />
 
       <div className="scroll-rail" aria-hidden="true">
         <div ref={progressBarRef} className="scroll-rail-fill" />
       </div>
 
-      <header className={`topbar ${scrolled ? 'topbar--scrolled' : ''}`}>
-        <div className="topbar-inner">
-          <a
-            href="#top"
-            className="topbar-brand"
-            onClick={(e) => {
-              e.preventDefault();
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          >
-            <span className="brand-dot" aria-hidden="true" />
-            <span>Keepsake {year}</span>
-          </a>
+      <header ref={headerRef} className="topbar">
+        <div className="topbar-inner topbar-inner--end">
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className={`topbar-btn topbar-btn--sound ${soundOn ? 'topbar-btn--sound-on' : ''}`}
+              onClick={handleToggleSound}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? 'Mute sound effects' : 'Turn on sound effects'}
+              title={soundOn ? 'Sound effects on' : 'Sound effects off'}
+            >
+              {soundOn ? (
+                <Volume2 size={15} aria-hidden="true" />
+              ) : (
+                <VolumeX size={15} aria-hidden="true" />
+              )}
+              <span>{soundOn ? 'Sound on' : 'Sound off'}</span>
+            </button>
 
-          <button
-            type="button"
-            className="topbar-btn"
-            onClick={() => scrollToSection('share')}
-          >
-            <span>Send a wish</span>
-            <ArrowRight size={14} aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              className="topbar-btn"
+              onClick={() => handleNav('share')}
+            >
+              <span>Send a wish</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </header>
 
       <main id="top" className="editorial-main">
-        {/* Asymmetric Editorial Hero */}
         <section className="hero-band">
           <div className="container hero-layout">
             <div className="hero-text">
@@ -181,7 +263,10 @@ export function App() {
                   </SparklesText>
                 </span>
               </h1>
-              <p className="hero-tap-hint hero-stagger">Tap anywhere to light up the sky ✨</p>
+
+              <p className="hero-tap-hint hero-stagger">
+                Tap anywhere to light up the sky ✨
+              </p>
             </div>
 
             <div className="hero-bottom-row hero-stagger">
@@ -192,7 +277,7 @@ export function App() {
                   </p>
                 ) : (
                   <p className="hero-from">
-                    Write a friend’s name and send them their own 3D greeting.
+                    Write a friend’s name and send them their own New Year greeting.
                   </p>
                 )}
               </div>
@@ -201,7 +286,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn-ink btn-shimmer"
-                  onClick={() => scrollToSection('share')}
+                  onClick={() => handleNav('share')}
                 >
                   <span>Personalize & send</span>
                   <ArrowRight size={17} aria-hidden="true" />
@@ -209,8 +294,17 @@ export function App() {
 
                 <button
                   type="button"
+                  className="btn-fireworks"
+                  onClick={handleLaunchFireworks}
+                >
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>Light up the sky</span>
+                </button>
+
+                <button
+                  type="button"
                   className="btn-text-link"
-                  onClick={() => scrollToSection('wish')}
+                  onClick={() => handleNav('wish')}
                 >
                   <span>Read note</span>
                   <ArrowDownRight size={16} aria-hidden="true" />
@@ -220,7 +314,6 @@ export function App() {
           </div>
         </section>
 
-        {/* Full-bleed Kinetic Marquee Strip */}
         <div className="marquee-band" aria-hidden="true">
           <div className="marquee-track">
             <span>{marqueeText.repeat(4)}</span>
@@ -228,7 +321,6 @@ export function App() {
           </div>
         </div>
 
-        {/* Asymmetric Split Wish Spread */}
         <section id="wish" className="wish-band" aria-label="Personal wish">
           <div className="container wish-spread">
             <div className="wish-left wish-reveal">
@@ -250,7 +342,7 @@ export function App() {
               <button
                 type="button"
                 className="wish-pass-btn"
-                onClick={() => scrollToSection('share')}
+                onClick={() => handleNav('share')}
               >
                 <span>Pass a wish to your next friend</span>
                 <ArrowRight size={16} aria-hidden="true" />
@@ -259,12 +351,11 @@ export function App() {
           </div>
         </section>
 
-        {/* Split Form + Live Physical Postcard Studio */}
         <ShareBuilder
           key={`${greeting.to}-${greeting.from}`}
           greeting={greeting}
           onPreviewGreeting={handlePreviewGreeting}
-          onSparkPulse={triggerSparkPulse}
+          onCelebrate={handleCelebrate}
         />
       </main>
 

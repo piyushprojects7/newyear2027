@@ -18,7 +18,7 @@ interface SparklesTextProps {
 
 /**
  * Adapted from Magic UI `sparkles-text` using pure CSS keyframes + SVG stars
- * so it runs at 60fps with zero extra animation-library overhead.
+ * so it runs smoothly at 60fps on mobile.
  */
 export function SparklesText({
   children,
@@ -32,7 +32,7 @@ export function SparklesText({
     const generated: SparkleItem[] = Array.from({ length: count }, (_, i) => ({
       id: i,
       x: `${Math.round(4 + Math.random() * 92)}%`,
-      y: `${Math.round(2 + Math.random() * 88)}%`,
+      y: `${Math.round(4 + Math.random() * 86)}%`,
       color: i % 2 === 0 ? colors[0] : colors[1],
       delay: `${(Math.random() * 2.2).toFixed(2)}s`,
       scale: Number((0.45 + Math.random() * 0.65).toFixed(2)),

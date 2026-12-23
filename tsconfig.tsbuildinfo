@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/components/fireworkssky.tsx","./src/components/footer.tsx","./src/components/sharebuilder.tsx","./src/components/sparklestext.tsx","./src/utils/chain.ts"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/doodleintro.tsx","./src/components/footer.tsx","./src/components/midnightambient.tsx","./src/components/sharebuilder.tsx","./src/components/sparklestext.tsx","./src/utils/chain.ts","./src/utils/haptics.ts","./src/utils/sound.ts"],"version":"5.9.3"}

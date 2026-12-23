@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Check, Copy, Eye, Send, Share2 } from 'lucide-react';
 import {
   buildShareMessage,
@@ -7,19 +7,42 @@ import {
   getNewYearNumber,
   type GreetingData,
 } from '../utils/chain';
+import { sound } from '../utils/sound';
+import { vibrate } from '../utils/haptics';
 
 interface ShareBuilderProps {
   greeting: GreetingData;
   onPreviewGreeting: (url: string) => void;
-  onSparkPulse: () => void;
+  onCelebrate: () => void;
 }
 
-export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: ShareBuilderProps) {
+export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: ShareBuilderProps) {
   const year = getNewYearNumber();
   const [friendName, setFriendName] = useState('');
   const [senderName, setSenderName] = useState(greeting.to || '');
   const [note, setNote] = useState('');
   const [copied, setCopied] = useState(false);
+  const postcardRef = useRef<HTMLDivElement | null>(null);
+
+  // Direct style write (zero React re-renders!) & desktop fine-pointer only
+  const handleCardMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || !postcardRef.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    const rx = (0.5 - py) * 9;
+    const ry = (px - 0.5) * 11;
+    postcardRef.current.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+    postcardRef.current.style.setProperty('--glare-x', `${(px * 100).toFixed(1)}%`);
+    postcardRef.current.style.setProperty('--glare-y', `${(py * 100).toFixed(1)}%`);
+  };
+
+  const resetCardTilt = () => {
+    if (!postcardRef.current) return;
+    postcardRef.current.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg)';
+    postcardRef.current.style.setProperty('--glare-x', '82%');
+    postcardRef.current.style.setProperty('--glare-y', '18%');
+  };
 
   const trimmedFriend = friendName.trim();
   const trimmedSender = senderName.trim();
@@ -35,6 +58,22 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
     });
   }, [isReady, trimmedFriend, trimmedSender, trimmedNote]);
 
+  // Replayable postcard pop so mobile users get visible feedback near the form
+  const popPostcard = () => {
+    const card = postcardRef.current;
+    if (!card) return;
+    card.classList.remove('postcard--celebrate');
+    void card.offsetWidth;
+    card.classList.add('postcard--celebrate');
+    window.setTimeout(() => card.classList.remove('postcard--celebrate'), 750);
+  };
+
+  const celebrate = () => {
+    popPostcard();
+    vibrate(18);
+    onCelebrate();
+  };
+
   const handleCopy = async () => {
     if (!shareUrl) return;
     try {
@@ -48,15 +87,17 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
       document.body.removeChild(input);
     }
     setCopied(true);
-    onSparkPulse();
+    sound.playSuccess();
+    celebrate();
     window.setTimeout(() => setCopied(false), 2200);
   };
 
   const handleWhatsApp = () => {
     if (!shareUrl) return;
-    onSparkPulse();
     const text = buildShareMessage(trimmedFriend, trimmedSender, shareUrl);
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    sound.playShare();
+    celebrate();
   };
 
   const handleNativeShare = async () => {
@@ -69,12 +110,28 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
           text,
           url: shareUrl,
         });
+        sound.playSuccess();
+        celebrate();
         return;
       } catch {
         // User cancelled — fall back to copy
       }
     }
     await handleCopy();
+  };
+
+  // Mobile keyboard "Next" flow between the three fields
+  const handleEnterAdvance = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    nextId: string
+  ) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (nextId) {
+      document.getElementById(nextId)?.focus();
+    } else {
+      e.currentTarget.blur();
+    }
   };
 
   return (
@@ -107,6 +164,11 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
                     setCopied(false);
                   }}
                   autoComplete="off"
+                  autoCapitalize="words"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="next"
+                  onKeyDown={(e) => handleEnterAdvance(e, 'sender-name')}
                 />
               </div>
 
@@ -126,6 +188,9 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
                     setCopied(false);
                   }}
                   autoComplete="name"
+                  autoCapitalize="words"
+                  enterKeyHint="next"
+                  onKeyDown={(e) => handleEnterAdvance(e, 'personal-note')}
                 />
               </div>
             </div>
@@ -145,6 +210,9 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
                   setNote(e.target.value);
                   setCopied(false);
                 }}
+                autoCapitalize="sentences"
+                enterKeyHint="done"
+                onKeyDown={(e) => handleEnterAdvance(e, '')}
               />
               <div className="chip-row" role="group" aria-label="Quick wish suggestions">
                 {DEFAULT_NOTES.map((suggestion) => (
@@ -153,7 +221,11 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
                     type="button"
                     aria-pressed={note === suggestion}
                     className={`chip-btn ${note === suggestion ? 'chip-btn--active' : ''}`}
-                    onClick={() => setNote(suggestion)}
+                    onClick={() => {
+                      setNote(suggestion);
+                      sound.playChip();
+                      vibrate(8);
+                    }}
                   >
                     {suggestion}
                   </button>
@@ -216,9 +288,15 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
           )}
         </div>
 
-        {/* Physical Postcard Live Preview */}
+        {/* Physical 3D-Tilt Postcard Live Preview */}
         <div className="postcard-column studio-reveal">
-          <div className="postcard" aria-live="polite">
+          <div
+            ref={postcardRef}
+            className="postcard"
+            aria-live="polite"
+            onPointerMove={handleCardMove}
+            onPointerLeave={resetCardTilt}
+          >
             <div className="postcard-top">
               <span className="postcard-stamp">{year}</span>
               <span className="postcard-tag">Personal greeting</span>
@@ -245,7 +323,7 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onSparkPulse }: Shar
               type="button"
               className="preview-jump-btn"
               onClick={() => {
-                onSparkPulse();
+                sound.playClick();
                 onPreviewGreeting(shareUrl);
               }}
             >
