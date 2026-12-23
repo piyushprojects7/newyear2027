@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
-import { ChevronDown, Sparkles } from 'lucide-react';
-import { MidnightScene } from './components/MidnightScene';
+import { ArrowDownRight, ArrowRight } from 'lucide-react';
+import { FireworksSky } from './components/FireworksSky';
+import { SparklesText } from './components/SparklesText';
 import { ShareBuilder } from './components/ShareBuilder';
 import { Footer } from './components/Footer';
 import {
@@ -22,29 +23,32 @@ export function App() {
   const pulseRef = useRef(0);
 
   const [greeting, setGreeting] = useState<GreetingData>(() => getGreetingFromUrl());
+  const [scrolled, setScrolled] = useState(false);
   const year = getNewYearNumber();
 
-  // Keep greeting synced with browser back/forward navigation
   useEffect(() => {
-    const handlePopState = () => {
-      setGreeting(getGreetingFromUrl());
-    };
+    const handlePopState = () => setGreeting(getGreetingFromUrl());
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Update tab title dynamically
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 36);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   useEffect(() => {
     document.title = greeting.isPersonalized
       ? `Happy New Year ${year}, ${greeting.to}`
-      : `Happy New Year ${year} — Pass the Spark`;
+      : `Happy New Year ${year} — Pass the Wish`;
   }, [greeting, year]);
 
   useGSAP(
     () => {
       const mm = gsap.matchMedia();
 
-      // Track total scroll progress for the 3D scene and top rail
       ScrollTrigger.create({
         trigger: rootRef.current,
         start: 'top top',
@@ -59,43 +63,39 @@ export function App() {
       });
 
       mm.add('(prefers-reduced-motion: no-preference)', () => {
-        // One crisp orchestrated hero entrance
-        gsap.from('.hero-anim', {
-          y: 26,
+        gsap.from('.hero-stagger', {
+          y: 28,
           opacity: 0,
-          duration: 0.9,
-          stagger: 0.1,
+          duration: 0.85,
+          stagger: 0.09,
           ease: 'power3.out',
           clearProps: 'transform',
         });
 
-        // Scroll-scrubbed word reveal inside the short wish card
-        gsap.fromTo(
-          '.wish-word',
-          { opacity: 0.22 },
-          {
-            opacity: 1,
-            stagger: 0.06,
-            ease: 'none',
-            scrollTrigger: {
-              trigger: '.wish-card',
-              start: 'top 86%',
-              end: 'center 60%',
-              scrub: 0.45,
-            },
-          }
-        );
-
-        // Snap-ready reveal for share section
-        gsap.from('.share-card', {
-          y: 20,
+        gsap.from('.wish-reveal', {
+          y: 24,
           opacity: 0,
-          duration: 0.55,
+          duration: 0.65,
+          stagger: 0.1,
           ease: 'power2.out',
           clearProps: 'transform,opacity',
           scrollTrigger: {
-            trigger: '.share-card',
-            start: 'top 92%',
+            trigger: '.wish-spread',
+            start: 'top 86%',
+            once: true,
+          },
+        });
+
+        gsap.from('.studio-reveal', {
+          y: 22,
+          opacity: 0,
+          duration: 0.6,
+          stagger: 0.1,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+          scrollTrigger: {
+            trigger: '.share-studio',
+            start: 'top 88%',
             once: true,
           },
         });
@@ -107,13 +107,11 @@ export function App() {
   );
 
   const wishText = greeting.note || DEFAULT_WISH;
-  const wishWords = wishText.split(' ');
+  const recipientDisplay = greeting.isPersonalized ? greeting.to : 'Friend';
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handlePreviewGreeting = (url: string) => {
@@ -127,123 +125,141 @@ export function App() {
     pulseRef.current = 1.0;
   };
 
+  const marqueeText = greeting.isPersonalized
+    ? `Happy New Year ${year} ✦ Made for ${greeting.to} ✦ Pass the wish forward ✦ `
+    : `Happy New Year ${year} ✦ Personalize it for a friend ✦ Made to share ✦ `;
+
   return (
-    <div ref={rootRef}>
-      <MidnightScene scrollProgressRef={scrollProgressRef} pulseRef={pulseRef} />
+    <div ref={rootRef} className="page-root">
+      <FireworksSky scrollProgressRef={scrollProgressRef} pulseRef={pulseRef} year={year} />
 
       <div className="scroll-rail" aria-hidden="true">
         <div ref={progressBarRef} className="scroll-rail-fill" />
       </div>
 
-      <header className="topbar">
-        <a
-          href="#top"
-          className="topbar-brand"
-          onClick={(e) => {
-            e.preventDefault();
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        >
-          <span className="topbar-dot" aria-hidden="true" />
-          <span>{year}</span>
-        </a>
+      <header className={`topbar ${scrolled ? 'topbar--scrolled' : ''}`}>
+        <div className="topbar-inner">
+          <a
+            href="#top"
+            className="topbar-brand"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            <span className="brand-dot" aria-hidden="true" />
+            <span>Keepsake {year}</span>
+          </a>
 
-        <button
-          type="button"
-          className="topbar-action"
-          onClick={() => scrollToSection('share')}
-        >
-          <Sparkles size={14} aria-hidden="true" />
-          <span>Pass it on</span>
-        </button>
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={() => scrollToSection('share')}
+          >
+            <span>Send a wish</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
-      <main id="top" className="story-shell">
-        <section className="story-section hero">
-          <div className="hero-copy">
-            <p className="hero-year hero-anim">NEW YEAR {year}</p>
+      <main id="top" className="editorial-main">
+        {/* Asymmetric Editorial Hero */}
+        <section className="hero-band">
+          <div className="container hero-layout">
+            <div className="hero-text">
+              <p className="hero-kicker hero-stagger">
+                {greeting.isPersonalized
+                  ? `A personal note for ${greeting.to}`
+                  : `New Year ${year} edition`}
+              </p>
 
-            <h1 className="hero-title hero-anim">
-              {greeting.isPersonalized ? (
-                <>
-                  Happy New Year,
-                  <span className="hero-name">{greeting.to}</span>
-                </>
-              ) : (
-                <>
-                  Happy New Year
-                  <span className="hero-name">Friend</span>
-                </>
-              )}
-            </h1>
+              <h1 className="hero-display hero-stagger">
+                Happy New Year,
+                <span className="hero-display-name">
+                  <SparklesText count={9} colors={['#f4d082', '#fb7185']}>
+                    {recipientDisplay}
+                  </SparklesText>
+                </span>
+              </h1>
+              <p className="hero-tap-hint hero-stagger">Tap anywhere to light up the sky ✨</p>
+            </div>
 
-            <p className="hero-from hero-anim">
-              {greeting.isPersonalized && greeting.from ? (
-                <>
-                  A personal spark passed from <strong>{greeting.from}</strong>
-                </>
-              ) : greeting.isPersonalized ? (
-                <>A short personal wish, made just for you</>
-              ) : (
-                <>Make it personal and send it to a friend</>
-              )}
-            </p>
+            <div className="hero-bottom-row hero-stagger">
+              <div className="hero-meta">
+                {greeting.from ? (
+                  <p className="hero-from">
+                    Sent with warmth by <strong>{greeting.from}</strong>
+                  </p>
+                ) : (
+                  <p className="hero-from">
+                    Write a friend’s name and send them their own 3D greeting.
+                  </p>
+                )}
+              </div>
 
-            <div className="hero-cta-row hero-anim">
+              <div className="hero-actions">
+                <button
+                  type="button"
+                  className="btn-ink btn-shimmer"
+                  onClick={() => scrollToSection('share')}
+                >
+                  <span>Personalize & send</span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  className="btn-text-link"
+                  onClick={() => scrollToSection('wish')}
+                >
+                  <span>Read note</span>
+                  <ArrowDownRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Full-bleed Kinetic Marquee Strip */}
+        <div className="marquee-band" aria-hidden="true">
+          <div className="marquee-track">
+            <span>{marqueeText.repeat(4)}</span>
+            <span>{marqueeText.repeat(4)}</span>
+          </div>
+        </div>
+
+        {/* Asymmetric Split Wish Spread */}
+        <section id="wish" className="wish-band" aria-label="Personal wish">
+          <div className="container wish-spread">
+            <div className="wish-left wish-reveal">
+              <p className="section-index">The wish</p>
+              <h2 className="wish-quote">“{wishText}”</h2>
+            </div>
+
+            <div className="wish-right wish-reveal">
+              <p className="wish-body">
+                {greeting.isPersonalized
+                  ? `${greeting.to}, may ${year} bring you quieter mornings, louder laughs, brave plans, and the people who make every ordinary day feel worth remembering.`
+                  : `May ${year} bring quieter mornings, louder laughs, brave plans, and the people who make every ordinary day feel worth remembering.`}
+              </p>
+
+              <p className="wish-signoff">
+                {greeting.from ? `— ${greeting.from}` : `— Here’s to ${year}`}
+              </p>
+
               <button
                 type="button"
-                className="btn-primary"
+                className="wish-pass-btn"
                 onClick={() => scrollToSection('share')}
               >
-                <Sparkles size={17} aria-hidden="true" />
-                <span>Send to a friend</span>
-              </button>
-
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => scrollToSection('wish')}
-              >
-                <span>Read your wish</span>
+                <span>Pass a wish to your next friend</span>
+                <ArrowRight size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
-
-          <a
-            href="#wish"
-            className="scroll-cue hero-anim"
-            onClick={(e) => {
-              e.preventDefault();
-              scrollToSection('wish');
-            }}
-          >
-            <span>Scroll to open</span>
-            <ChevronDown size={18} className="scroll-cue-icon" aria-hidden="true" />
-          </a>
         </section>
 
-        <section id="wish" className="story-section wish-section" aria-label="Personal wish">
-          <div className="wish-card">
-            <p className="wish-quote">
-              {wishWords.map((word, index) => (
-                <span key={`${word}-${index}`} className="wish-word">
-                  {word}
-                </span>
-              ))}
-            </p>
-
-            <p className="wish-subline">
-              {greeting.isPersonalized
-                ? `${greeting.to}, may ${year} bring you quiet confidence, loud celebrations, and the right people around you.`
-                : `May ${year} bring louder laughs, lighter days, and the right people around you.`}
-            </p>
-
-            <p className="wish-signature">
-              {greeting.from ? `With warmth, ${greeting.from}` : `Here’s to ${year}`}
-            </p>
-          </div>
-        </section>
-
+        {/* Split Form + Live Physical Postcard Studio */}
         <ShareBuilder
           key={`${greeting.to}-${greeting.from}`}
           greeting={greeting}
