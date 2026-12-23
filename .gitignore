@@ -1,0 +1,8 @@
+# Dependencies
+node_modules/
+
+# Local caches / logs
+.vite/
+*.log
+.DS_Store
+Thumbs.db
