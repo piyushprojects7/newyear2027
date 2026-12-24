@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, Copy, Eye, Send, Share2 } from 'lucide-react';
+import { Check, Copy, Eye, Send, Share2, Shuffle } from 'lucide-react';
 import {
   buildShareMessage,
   buildShareUrl,
@@ -22,7 +22,19 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
   const [senderName, setSenderName] = useState(greeting.to || '');
   const [note, setNote] = useState('');
   const [copied, setCopied] = useState(false);
+  const [shuffling, setShuffling] = useState(false);
   const postcardRef = useRef<HTMLDivElement | null>(null);
+
+  const handleSurprise = () => {
+    const pool = DEFAULT_NOTES.filter((item) => item !== note);
+    const next = pool[Math.floor(Math.random() * pool.length)] ?? DEFAULT_NOTES[0];
+    setNote(next);
+    setCopied(false);
+    sound.playShuffle();
+    vibrate(8);
+    setShuffling(true);
+    window.setTimeout(() => setShuffling(false), 480);
+  };
 
   // Direct style write (zero React re-renders!) & desktop fine-pointer only
   const handleCardMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -94,7 +106,7 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
 
   const handleWhatsApp = () => {
     if (!shareUrl) return;
-    const text = buildShareMessage(trimmedFriend, trimmedSender, shareUrl);
+    const text = buildShareMessage(trimmedFriend, shareUrl);
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     sound.playShare();
     celebrate();
@@ -102,7 +114,7 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
 
   const handleNativeShare = async () => {
     if (!shareUrl) return;
-    const text = buildShareMessage(trimmedFriend, trimmedSender, shareUrl);
+    const text = buildShareMessage(trimmedFriend, shareUrl);
     if (typeof navigator.share === 'function') {
       try {
         await navigator.share({
@@ -196,9 +208,17 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
             </div>
 
             <div className="field-group">
-              <label htmlFor="personal-note" className="field-label">
-                Short wish <span className="field-optional">(optional)</span>
-              </label>
+              <div className="field-label-row">
+                <label htmlFor="personal-note" className="field-label">
+                  Short wish <span className="field-optional">(optional)</span>
+                </label>
+                <span
+                  className={`field-counter ${note.length >= 78 ? 'field-counter--near' : ''}`}
+                  aria-hidden="true"
+                >
+                  {note.length}/90
+                </span>
+              </div>
               <input
                 id="personal-note"
                 type="text"
@@ -215,6 +235,15 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
                 onKeyDown={(e) => handleEnterAdvance(e, '')}
               />
               <div className="chip-row" role="group" aria-label="Quick wish suggestions">
+                <button
+                  type="button"
+                  className={`chip-btn chip-btn--surprise ${shuffling ? 'chip-btn--shuffling' : ''}`}
+                  onClick={handleSurprise}
+                  aria-label="Pick a random wish suggestion"
+                >
+                  <Shuffle size={13} aria-hidden="true" />
+                  <span>Surprise me</span>
+                </button>
                 {DEFAULT_NOTES.map((suggestion) => (
                   <button
                     key={suggestion}
@@ -323,7 +352,7 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
               type="button"
               className="preview-jump-btn"
               onClick={() => {
-                sound.playClick();
+                sound.playNav();
                 onPreviewGreeting(shareUrl);
               }}
             >
@@ -333,6 +362,13 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
           )}
         </div>
       </div>
+
+      {copied && (
+        <div className="copy-toast" role="status" aria-live="polite">
+          <Check size={15} aria-hidden="true" />
+          <span>Link copied — ready to send</span>
+        </div>
+      )}
     </section>
   );
 }

@@ -242,6 +242,27 @@ export function MidnightAmbient({ scrollProgressRef, controlsRef, year }: Midnig
         });
       }
 
+      // Slow twinkling glitter motes that drift down after the main shell blooms
+      const glitterCount = lowPower ? 4 : isMobile ? 7 : 14;
+      for (let i = 0; i < glitterCount && sparks.length < maxSparks; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (0.45 + Math.random() * 1.5) * speedScale;
+        sparks.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.3,
+          color: i % 2 === 0 ? palette[1] : '#fff4d6',
+          alpha: 0.9,
+          decay: 0.004 + Math.random() * 0.004,
+          size: 0.8 + Math.random() * 0.9,
+          gravity: 0.014 + Math.random() * 0.01,
+          drag: 0.988,
+          trail: [{ x, y }],
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+
       flashes.push({
         x,
         y,

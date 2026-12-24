@@ -55,9 +55,8 @@ export function buildShareUrl(params: {
   return url.toString();
 }
 
-export function buildShareMessage(friendName: string, senderName: string, url: string): string {
-  const fromLine = senderName ? ` from ${senderName}` : '';
-  return `Hey ${friendName}, I made a personal 3D New Year greeting for you${fromLine} ✨\nOpen it and pass it to a friend:\n${url}`;
+export function buildShareMessage(friendName: string, url: string): string {
+  return `Hey ${friendName}, I made a personal New Year greeting for you ✨\nOpen it and pass it to a friend:\n${url}`;
 }
 
 export function getNewYearNumber(): number {

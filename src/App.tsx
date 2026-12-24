@@ -111,11 +111,11 @@ function App() {
           clearProps: 'transform,opacity',
         });
 
-        gsap.from('.wish-reveal', {
-          y: 26,
+        gsap.from('.wish-reveal > *', {
+          y: 24,
           opacity: 0,
-          duration: 0.68,
-          stagger: 0.1,
+          duration: 0.62,
+          stagger: 0.085,
           ease: 'power3.out',
           clearProps: 'transform,opacity',
           scrollTrigger: {
@@ -126,10 +126,11 @@ function App() {
         });
 
         gsap.from('.studio-reveal', {
-          y: 26,
+          y: 30,
           opacity: 0,
-          duration: 0.68,
-          stagger: 0.1,
+          scale: 0.975,
+          duration: 0.72,
+          stagger: 0.12,
           ease: 'power3.out',
           clearProps: 'transform,opacity',
           scrollTrigger: {
@@ -154,7 +155,7 @@ function App() {
   };
 
   const handleNav = (id: string) => {
-    sound.playClick();
+    sound.playNav();
     scrollToSection(id);
   };
 
@@ -215,7 +216,20 @@ function App() {
       </div>
 
       <header ref={headerRef} className="topbar">
-        <div className="topbar-inner topbar-inner--end">
+        <div className="topbar-inner">
+          <a
+            href="#top"
+            className="topbar-brand"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNav('top');
+            }}
+            aria-label={`Back to top — Happy New Year ${year}`}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            <span>{year}</span>
+          </a>
+
           <div className="topbar-actions">
             <button
               type="button"

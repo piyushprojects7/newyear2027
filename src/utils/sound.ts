@@ -2,12 +2,13 @@
  * Lightweight Web Audio sound-effect engine (zero assets, fully synthesized).
  * - Lazily creates an AudioContext on the first user gesture (autoplay-safe).
  * - No-ops when muted or before audio is unlocked.
- * - Stereo-panned fireworks, a subtle stereo echo tail, and custom intro cues.
+ * - Warm, musical palette: mallet/bell notes, soft low-passed air, low booms,
+ *   stereo-panned fireworks and a subtle echo tail (no shrill beeps or hiss).
  * - Persists the mute preference in localStorage.
  */
 
 const STORAGE_KEY = 'newyear-sound-enabled';
-const BASE_VOLUME = 0.62;
+const BASE_VOLUME = 0.56;
 
 interface ToneOptions {
   freq: number;
@@ -30,6 +31,18 @@ interface NoiseOptions {
   q?: number;
   attack?: number;
   pan?: number;
+}
+
+interface NoteOptions {
+  duration?: number;
+  gain?: number;
+  delay?: number;
+  pan?: number;
+  attack?: number;
+  /** Level of the octave shimmer partial relative to the fundamental. */
+  shimmer?: number;
+  /** Level of the warm lower-octave body relative to the fundamental. */
+  body?: number;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
@@ -99,19 +112,26 @@ class SoundEngine {
       const master = ctx.createGain();
       master.gain.value = BASE_VOLUME;
 
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -17;
-      compressor.knee.value = 22;
-      compressor.ratio.value = 5.5;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.24;
+      // Gentle warmth: rolls off the very top end so nothing sounds piercing.
+      const warm = ctx.createBiquadFilter();
+      warm.type = 'lowpass';
+      warm.frequency.value = 6800;
+      warm.Q.value = 0.4;
 
-      master.connect(compressor);
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -14;
+      compressor.knee.value = 20;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.25;
+
+      master.connect(warm);
+      warm.connect(compressor);
       compressor.connect(ctx.destination);
 
-      // Subtle stereo echo tail: gives chimes & crackle a little night-air space.
+      // Subtle stereo echo tail: gives mallets & chimes a little night-air space.
       const send = ctx.createGain();
-      send.gain.value = 0.16;
+      send.gain.value = 0.1;
       master.connect(send);
 
       const makeEchoLine = (time: number, pan: number, feedbackAmount: number) => {
@@ -119,7 +139,7 @@ class SoundEngine {
         delay.delayTime.value = time;
         const damp = ctx.createBiquadFilter();
         damp.type = 'lowpass';
-        damp.frequency.value = 3600;
+        damp.frequency.value = 2400;
         const feedback = ctx.createGain();
         feedback.gain.value = feedbackAmount;
 
@@ -137,8 +157,8 @@ class SoundEngine {
           damp.connect(compressor);
         }
       };
-      makeEchoLine(0.17, -0.55, 0.26);
-      makeEchoLine(0.26, 0.55, 0.22);
+      makeEchoLine(0.21, -0.5, 0.2);
+      makeEchoLine(0.33, 0.5, 0.16);
 
       // 1.5s white-noise buffer reused by every noise-based effect.
       const length = Math.floor(ctx.sampleRate * 1.5);
@@ -161,7 +181,7 @@ class SoundEngine {
   }
 
   setEnabled(next: boolean): void {
-    this.enabled = next;
+    const wasEnabled = this.enabled;
 
     try {
       window.localStorage.setItem(STORAGE_KEY, next ? '1' : '0');
@@ -170,6 +190,7 @@ class SoundEngine {
     }
 
     if (next) {
+      this.enabled = true;
       this.unlock();
       const ctx = this.ctx;
       if (ctx && this.master) {
@@ -186,10 +207,21 @@ class SoundEngine {
       } else {
         this.playToggleOn();
       }
-    } else if (this.ctx && this.master) {
-      const now = this.ctx.currentTime;
-      this.master.gain.cancelScheduledValues(now);
-      this.master.gain.setTargetAtTime(0.0001, now, 0.025);
+    } else {
+      const ctx = this.ctx;
+      if (wasEnabled && ctx && this.master) {
+        const now = ctx.currentTime;
+        if (ctx.state === 'running') {
+          // Let the little "sound off" blip finish before fading the master bus
+          this.playToggleOff();
+          this.master.gain.setValueAtTime(this.master.gain.value, now);
+          this.master.gain.setTargetAtTime(0.0001, now + 0.18, 0.03);
+        } else {
+          this.master.gain.cancelScheduledValues(now);
+          this.master.gain.setTargetAtTime(0.0001, now, 0.025);
+        }
+      }
+      this.enabled = false;
     }
   }
 
@@ -270,8 +302,8 @@ class SoundEngine {
     source.loop = true;
 
     const filter = ctx.createBiquadFilter();
-    filter.type = options.filter ?? 'bandpass';
-    filter.Q.value = options.q ?? 0.9;
+    filter.type = options.filter ?? 'lowpass';
+    filter.Q.value = options.q ?? 0.7;
     filter.frequency.setValueAtTime(Math.max(30, options.freqStart), t0);
     if (options.freqEnd) {
       filter.frequency.exponentialRampToValueAtTime(Math.max(30, options.freqEnd), t0 + duration);
@@ -310,232 +342,280 @@ class SoundEngine {
     };
   }
 
-  /** Soft UI click for navigation and primary buttons. */
+  /**
+   * Warm mallet/bell note: sine fundamental + quiet octave shimmer + soft
+   * sub-octave body. Tiny random detune keeps repeated notes organic.
+   */
+  private note(freq: number, options: NoteOptions = {}): void {
+    const duration = options.duration ?? 0.42;
+    const gain = options.gain ?? 0.045;
+    const delay = options.delay ?? 0;
+    const pan = options.pan ?? 0;
+    const attack = options.attack ?? 0.007;
+    const f = freq * (1 + (Math.random() - 0.5) * 0.006);
+
+    this.tone({ freq: f, type: 'sine', duration, gain, delay, attack, pan });
+    this.tone({
+      freq: f * 2,
+      type: 'sine',
+      duration: duration * 0.52,
+      gain: gain * (options.shimmer ?? 0.22),
+      delay,
+      attack,
+      pan,
+    });
+    if (freq >= 180) {
+      this.tone({
+        freq: f * 0.5,
+        type: 'triangle',
+        duration: duration * 0.48,
+        gain: gain * (options.body ?? 0.3),
+        delay,
+        attack,
+        pan,
+      });
+    }
+  }
+
+  /** Marimba-like note: soft mallet transient + warm bell note. */
+  private mallet(freq: number, options: NoteOptions = {}): void {
+    this.note(freq, { duration: 0.34, ...options });
+    this.noiseBurst({
+      duration: 0.022,
+      gain: Math.min(0.009, (options.gain ?? 0.04) * 0.2),
+      filter: 'lowpass',
+      freqStart: Math.min(2200, Math.max(700, freq * 2.8)),
+      q: 0.8,
+      attack: 0.001,
+      delay: options.delay ?? 0,
+      pan: options.pan ?? 0,
+    });
+  }
+
+  /** Soft low-passed air / wind layer (never a hissy static burst). */
+  private air(
+    options: Pick<NoiseOptions, 'duration' | 'gain' | 'delay' | 'freqStart' | 'freqEnd' | 'attack' | 'pan'> & {
+      q?: number;
+      filter?: BiquadFilterType;
+    }
+  ): void {
+    this.noiseBurst({
+      duration: options.duration,
+      gain: options.gain,
+      delay: options.delay,
+      filter: options.filter ?? 'bandpass',
+      freqStart: options.freqStart,
+      freqEnd: options.freqEnd,
+      q: options.q ?? 0.6,
+      attack: options.attack ?? 0.08,
+      pan: options.pan,
+    });
+  }
+
+  /** Soft wooden tick for primary buttons and small controls. */
   playClick(): void {
     if (!this.enabled) return;
     const now = performance.now();
     if (now - this.lastClickAt < 40) return;
     this.lastClickAt = now;
-    this.tone({ freq: 760, endFreq: 520, type: 'triangle', duration: 0.08, gain: 0.048, attack: 0.004 });
-    this.noiseBurst({
-      duration: 0.035,
-      gain: 0.012,
-      filter: 'highpass',
-      freqStart: 1800,
-      q: 0.7,
-      attack: 0.002,
+    this.mallet(523.25, { duration: 0.13, gain: 0.034, attack: 0.004 });
+    this.tone({ freq: 329.63, type: 'triangle', duration: 0.08, gain: 0.012, attack: 0.003 });
+  }
+
+  /** Two-note mallet lift for jumping between sections. */
+  playNav(): void {
+    if (!this.enabled) return;
+    const now = performance.now();
+    if (now - this.lastClickAt < 70) return;
+    this.lastClickAt = now;
+    this.air({ duration: 0.36, gain: 0.011, freqStart: 320, freqEnd: 1100, q: 0.55, attack: 0.12 });
+    this.mallet(659.25, { duration: 0.36, gain: 0.038, delay: 0.01, pan: -0.12 });
+    this.mallet(987.77, { duration: 0.44, gain: 0.03, delay: 0.09, pan: 0.12 });
+  }
+
+  /** Quick mallet riffle + rising pentatonic run for "Surprise me". */
+  playShuffle(): void {
+    if (!this.enabled) return;
+    for (let i = 0; i < 4; i++) {
+      this.noiseBurst({
+        duration: 0.022,
+        gain: 0.007,
+        filter: 'lowpass',
+        freqStart: 1500 + i * 260,
+        q: 0.8,
+        attack: 0.002,
+        delay: i * 0.034,
+        pan: (i - 1.5) * 0.16,
+      });
+    }
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, index) => {
+      this.mallet(freq, {
+        duration: 0.26 + index * 0.02,
+        gain: 0.034 - index * 0.002,
+        delay: 0.05 + index * 0.052,
+        pan: (index - 1.5) * 0.12,
+      });
     });
   }
 
-  /** Little marimba-like blip for wish suggestions. */
+  /** Gentle falling two-note mallet when muting sound effects. */
+  playToggleOff(): void {
+    if (!this.enabled) return;
+    this.mallet(783.99, { duration: 0.24, gain: 0.034 });
+    this.mallet(587.33, { duration: 0.32, gain: 0.028, delay: 0.08 });
+  }
+
+  /** Soft single mallet note for wish suggestions. */
   playChip(): void {
     if (!this.enabled) return;
-    this.tone({ freq: 880, type: 'sine', duration: 0.16, gain: 0.055, attack: 0.006 });
-    this.tone({ freq: 1318.5, type: 'sine', duration: 0.22, gain: 0.042, delay: 0.055, attack: 0.006 });
-    this.tone({ freq: 440, type: 'triangle', duration: 0.13, gain: 0.022, attack: 0.004 });
+    this.mallet(880, { duration: 0.28, gain: 0.036 });
+    this.mallet(1318.51, { duration: 0.32, gain: 0.02, delay: 0.058 });
   }
 
-  /** Rising three-note chime when sound is switched on. */
+  /** Rising three-note mallet chime when sound is switched on. */
   playToggleOn(): void {
     if (!this.enabled) return;
-    this.tone({ freq: 587.33, type: 'sine', duration: 0.2, gain: 0.06, attack: 0.006 });
-    this.tone({ freq: 880, type: 'sine', duration: 0.3, gain: 0.052, delay: 0.07, attack: 0.006 });
-    this.tone({ freq: 1174.66, type: 'triangle', duration: 0.32, gain: 0.038, delay: 0.13, attack: 0.006 });
-    this.tone({ freq: 1760, type: 'sine', duration: 0.28, gain: 0.016, delay: 0.14, attack: 0.01 });
+    [587.33, 880, 1174.66].forEach((freq, index) => {
+      this.mallet(freq, {
+        duration: 0.38 + index * 0.04,
+        gain: 0.035 - index * 0.004,
+        delay: index * 0.075,
+      });
+    });
   }
 
-  /** Airy layered sweep for the intro curtain lifting. */
+  /** Soft breath of air + rising two-note swell for the curtain lifting. */
   playWhoosh(): void {
     if (!this.enabled) return;
-    this.noiseBurst({
-      duration: 0.7,
-      gain: 0.055,
-      filter: 'bandpass',
-      freqStart: 260,
-      freqEnd: 2500,
-      q: 0.85,
-      attack: 0.22,
-    });
-    this.noiseBurst({
-      duration: 0.46,
-      gain: 0.02,
-      filter: 'highpass',
-      freqStart: 4600,
-      q: 0.6,
-      attack: 0.12,
-      delay: 0.12,
-    });
-    this.tone({ freq: 280, endFreq: 880, type: 'sine', duration: 0.58, gain: 0.028, attack: 0.18 });
-    this.tone({ freq: 140, endFreq: 420, type: 'triangle', duration: 0.55, gain: 0.02, attack: 0.16 });
+    this.air({ duration: 0.78, gain: 0.028, freqStart: 340, freqEnd: 1500, q: 0.55, attack: 0.22 });
+    this.tone({ freq: 196, endFreq: 392, type: 'sine', duration: 0.64, gain: 0.024, attack: 0.18 });
+    this.mallet(587.33, { duration: 0.52, gain: 0.022, delay: 0.08 });
+    this.mallet(880, { duration: 0.58, gain: 0.017, delay: 0.19 });
   }
 
   /** --- Opening animation: 2026 → 2027 swap cues --------------------------- */
 
-  /** Tiny rising "ready?" tick during the anticipation squash. */
+  /** Soft rising three-note marimba "ready?" during the anticipation squash. */
   playDigitWindup(): void {
     if (!this.enabled) return;
-    this.tone({ freq: 250, endFreq: 540, type: 'triangle', duration: 0.16, gain: 0.038, attack: 0.012 });
-    this.noiseBurst({
-      duration: 0.15,
-      gain: 0.013,
-      filter: 'bandpass',
-      freqStart: 360,
-      freqEnd: 1200,
-      q: 1.4,
-      attack: 0.03,
+    [523.25, 587.33, 698.46].forEach((freq, index) => {
+      this.mallet(freq, {
+        duration: 0.18,
+        gain: 0.03 + index * 0.003,
+        delay: index * 0.048,
+        attack: 0.005,
+      });
     });
+    this.air({ duration: 0.24, gain: 0.009, freqStart: 280, freqEnd: 900, q: 0.55, attack: 0.1 });
   }
 
-  /** Playful spring-zipping "boing" as the old 6 hops away. */
+  /** Bouncy falling mallet pair + soft puff as the old 6 hops away. */
   playDigitOut(): void {
     if (!this.enabled) return;
-    this.tone({ freq: 440, endFreq: 1040, type: 'triangle', duration: 0.3, gain: 0.055, attack: 0.004 });
-    this.tone({ freq: 220, endFreq: 92, type: 'sine', duration: 0.34, gain: 0.065, delay: 0.08, attack: 0.005 });
-    this.noiseBurst({
-      duration: 0.38,
-      gain: 0.038,
-      filter: 'bandpass',
-      freqStart: 500,
-      freqEnd: 2500,
-      q: 1.1,
-      attack: 0.05,
-    });
-    this.tone({ freq: 660, endFreq: 990, type: 'sine', duration: 0.16, gain: 0.022, delay: 0.16, attack: 0.006 });
+    this.mallet(783.99, { duration: 0.26, gain: 0.04, attack: 0.004 });
+    this.mallet(587.33, { duration: 0.34, gain: 0.034, delay: 0.09, attack: 0.004 });
+    this.tone({ freq: 392, endFreq: 293.66, type: 'triangle', duration: 0.3, gain: 0.022, delay: 0.02, attack: 0.012 });
+    this.air({ duration: 0.36, gain: 0.018, freqStart: 950, freqEnd: 320, q: 0.55, attack: 0.06 });
   }
 
-  /** Descending whistle for the new 7 dropping in from above. */
+  /** Velvety falling glissando + two soft mallets as the golden 7 drops in. */
   playDigitDrop(): void {
     if (!this.enabled) return;
-    this.tone({ freq: 1480, endFreq: 520, type: 'sine', duration: 0.34, gain: 0.042, attack: 0.02 });
-    this.tone({ freq: 740, endFreq: 260, type: 'triangle', duration: 0.3, gain: 0.02, delay: 0.03, attack: 0.02 });
-    this.noiseBurst({
-      duration: 0.34,
-      gain: 0.032,
-      filter: 'bandpass',
-      freqStart: 2600,
-      freqEnd: 650,
-      q: 1.8,
-      attack: 0.07,
-    });
+    this.tone({ freq: 880, endFreq: 587.33, type: 'sine', duration: 0.4, gain: 0.023, attack: 0.06 });
+    this.mallet(783.99, { duration: 0.3, gain: 0.027, delay: 0.06, pan: -0.1 });
+    this.mallet(659.25, { duration: 0.32, gain: 0.025, delay: 0.155, pan: 0.1 });
+    this.air({ duration: 0.42, gain: 0.02, freqStart: 1500, freqEnd: 420, q: 0.55, attack: 0.1 });
   }
 
-  /** Warm thump + golden bell cascade at the exact moment the 7 lands. */
+  /** Soft thump + warm G-major mallet/bell cascade as the 7 lands. */
   playDigitLand(): void {
     if (!this.enabled) return;
-    this.tone({ freq: 150, endFreq: 52, type: 'sine', duration: 0.34, gain: 0.17, attack: 0.004 });
-    this.tone({ freq: 95, endFreq: 48, type: 'triangle', duration: 0.26, gain: 0.06, attack: 0.004 });
+    // Low, rounded impact (felt more than heard)
+    this.tone({ freq: 110, endFreq: 46, type: 'sine', duration: 0.36, gain: 0.12, attack: 0.004 });
+    this.tone({ freq: 82, endFreq: 42, type: 'triangle', duration: 0.28, gain: 0.036, attack: 0.004 });
     this.noiseBurst({
       duration: 0.22,
-      gain: 0.06,
+      gain: 0.032,
       filter: 'lowpass',
-      freqStart: 1400,
-      freqEnd: 240,
-      q: 0.7,
-      attack: 0.003,
-    });
-    this.noiseBurst({
-      duration: 0.5,
-      gain: 0.028,
-      filter: 'highpass',
-      freqStart: 4800,
+      freqStart: 620,
+      freqEnd: 160,
       q: 0.6,
-      attack: 0.02,
-      delay: 0.06,
+      attack: 0.004,
     });
 
-    const notes = [783.99, 987.77, 1174.66, 1567.98];
-    notes.forEach((freq, index) => {
-      const delay = 0.015 + index * 0.045;
-      this.tone({ freq, type: 'triangle', duration: 0.5, gain: 0.055, delay, attack: 0.006 });
-      this.tone({ freq: freq * 2, type: 'sine', duration: 0.34, gain: 0.02, delay, attack: 0.005 });
+    // G major arpeggio: G4 - B4 - D5 - G5
+    [392, 493.88, 587.33, 783.99].forEach((freq, index) => {
+      this.note(freq, {
+        duration: 0.62 + index * 0.04,
+        gain: 0.044 - index * 0.003,
+        delay: 0.014 + index * 0.058,
+        attack: 0.008,
+        pan: (index - 1.5) * 0.08,
+      });
     });
-    [2093, 2637, 3136].forEach((freq, index) => {
-      this.tone({ freq, type: 'sine', duration: 0.4, gain: 0.015, delay: 0.24 + index * 0.055, attack: 0.01 });
-    });
+    this.mallet(1174.66, { duration: 0.5, gain: 0.017, delay: 0.25, pan: 0.12 });
+    this.mallet(1567.98, { duration: 0.46, gain: 0.011, delay: 0.34, pan: -0.12 });
+    this.air({ duration: 0.5, gain: 0.008, freqStart: 1800, freqEnd: 3600, q: 0.6, attack: 0.16, delay: 0.08 });
   }
 
   /** --- Celebration & sharing cues ----------------------------------------- */
 
-  /** Ascending sparkle arpeggio for link copied / shared. */
+  /** Warm pentatonic mallet arpeggio for link copied / shared. */
   playSuccess(): void {
     if (!this.enabled) return;
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
-    notes.forEach((freq, index) => {
-      const delay = index * 0.06;
-      this.tone({ freq, type: 'triangle', duration: 0.4, gain: 0.055, delay, attack: 0.006 });
-      this.tone({ freq: freq * 2, type: 'sine', duration: 0.28, gain: 0.022, delay, attack: 0.004 });
+    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, index) => {
+      this.note(freq, {
+        duration: 0.48 + index * 0.02,
+        gain: 0.042 - index * 0.003,
+        delay: index * 0.068,
+        attack: 0.006,
+        pan: (index - 2) * 0.08,
+      });
     });
-    this.tone({ freq: 1567.98, type: 'sine', duration: 0.42, gain: 0.026, delay: 0.3, attack: 0.008 });
-    this.noiseBurst({
-      duration: 0.24,
-      gain: 0.016,
-      filter: 'bandpass',
-      freqStart: 1400,
-      freqEnd: 3600,
-      q: 1.2,
-      attack: 0.06,
-      delay: 0.05,
-    });
+    this.note(1567.98, { duration: 0.56, gain: 0.02, delay: 0.32 });
+    this.air({ duration: 0.34, gain: 0.01, freqStart: 500, freqEnd: 1800, q: 0.55, attack: 0.09, delay: 0.04 });
   }
 
-  /** Share button: quick shuffle whoosh + bright chime chord. */
+  /** Share button: soft air swell + bright mallet chord. */
   playShare(): void {
     if (!this.enabled) return;
-    this.noiseBurst({
-      duration: 0.3,
-      gain: 0.04,
-      filter: 'bandpass',
-      freqStart: 600,
-      freqEnd: 2500,
-      q: 0.8,
-      attack: 0.06,
-    });
-    [659.25, 880, 1108.73, 1318.51].forEach((freq, index) => {
-      const delay = 0.04 + index * 0.05;
-      this.tone({ freq, type: 'triangle', duration: 0.32, gain: 0.05, delay, attack: 0.005 });
-      this.tone({ freq: freq * 2, type: 'sine', duration: 0.24, gain: 0.018, delay, attack: 0.004 });
+    this.air({ duration: 0.38, gain: 0.015, freqStart: 420, freqEnd: 1600, q: 0.55, attack: 0.09 });
+    [659.25, 783.99, 987.77, 1174.66].forEach((freq, index) => {
+      this.note(freq, {
+        duration: 0.46,
+        gain: 0.04 - index * 0.003,
+        delay: 0.03 + index * 0.055,
+        attack: 0.006,
+        pan: (index - 1.5) * 0.1,
+      });
     });
   }
 
-  /** Grand chime cascade for opening the greeting. */
+  /** Warm chime cascade for opening the greeting. */
   playCelebration(): void {
     if (!this.enabled) return;
-    this.noiseBurst({
-      duration: 0.75,
-      gain: 0.055,
-      filter: 'bandpass',
-      freqStart: 300,
-      freqEnd: 2000,
-      q: 0.7,
-      attack: 0.14,
-    });
-    this.noiseBurst({
-      duration: 0.6,
-      gain: 0.026,
-      filter: 'highpass',
-      freqStart: 4200,
-      q: 0.6,
-      attack: 0.08,
-      delay: 0.1,
-    });
-    // Warm foundation chord
-    this.tone({ freq: 130.81, type: 'triangle', duration: 1.0, gain: 0.035, attack: 0.05 });
-    this.tone({ freq: 196, type: 'triangle', duration: 0.9, gain: 0.028, delay: 0.03, attack: 0.05 });
+    this.air({ duration: 0.85, gain: 0.02, freqStart: 300, freqEnd: 1300, q: 0.55, attack: 0.2 });
+    // Warm foundation
+    this.tone({ freq: 130.81, type: 'triangle', duration: 1.1, gain: 0.032, attack: 0.06 });
+    this.tone({ freq: 196, type: 'triangle', duration: 1.0, gain: 0.024, delay: 0.04, attack: 0.06 });
 
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093];
+    const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1318.51];
     notes.forEach((freq, index) => {
       const delay = 0.05 + index * 0.07;
-      this.tone({ freq, type: 'triangle', duration: 0.6, gain: 0.06, delay, attack: 0.008 });
-      this.tone({ freq: freq * 2, type: 'sine', duration: 0.42, gain: 0.022, delay, attack: 0.006 });
+      this.note(freq, {
+        duration: 0.68 + index * 0.02,
+        gain: 0.038 - index * 0.0025,
+        delay,
+        attack: 0.01,
+        pan: (index - 3) * 0.07,
+      });
     });
-    [2637, 3136].forEach((freq, index) => {
-      this.tone({ freq, type: 'sine', duration: 0.5, gain: 0.015, delay: 0.62 + index * 0.07, attack: 0.01 });
-    });
+    this.note(1567.98, { duration: 0.62, gain: 0.016, delay: 0.64 });
   }
 
   /** --- Fireworks cues ----------------------------------------------------- */
 
-  /** Rising whistle + airy hiss when a firework shell lifts off. */
+  /** Soft rising air swell + low whistle when a firework shell lifts off. */
   playFireworkLaunch(pan = 0): void {
     if (!this.enabled) return;
     const now = performance.now();
@@ -543,37 +623,36 @@ class SoundEngine {
     this.lastLaunchAt = now;
 
     const p = clamp(pan, -0.85, 0.85);
+    this.air({
+      duration: 0.7,
+      gain: 0.022,
+      freqStart: 260 + Math.random() * 80,
+      freqEnd: 1100 + Math.random() * 250,
+      q: 0.55,
+      attack: 0.22,
+      pan: p,
+    });
     this.tone({
-      freq: 520 + Math.random() * 140,
-      endFreq: 1500 + Math.random() * 350,
+      freq: 280 + Math.random() * 60,
+      endFreq: 720 + Math.random() * 120,
       type: 'sine',
-      duration: 0.6,
-      gain: 0.03,
-      attack: 0.1,
-      pan: p,
+      duration: 0.66,
+      gain: 0.02,
+      attack: 0.16,
+      pan: p * 0.8,
     });
     this.tone({
-      freq: 260 + Math.random() * 60,
-      endFreq: 760 + Math.random() * 140,
+      freq: 140 + Math.random() * 30,
+      endFreq: 360,
       type: 'triangle',
-      duration: 0.56,
-      gain: 0.016,
-      attack: 0.12,
-      pan: p * 0.7,
-    });
-    this.noiseBurst({
-      duration: 0.58,
-      gain: 0.03,
-      filter: 'bandpass',
-      freqStart: 600,
-      freqEnd: 2300,
-      q: 1.5,
+      duration: 0.62,
+      gain: 0.012,
       attack: 0.18,
-      pan: p,
+      pan: p * 0.6,
     });
   }
 
-  /** Deep pop + crackle + starry shimmer when a shell bursts. */
+  /** Deep rounded boom + soft crackle + faint sparkle when a shell bursts. */
   playFireworkBurst(intensity = 1, pan = 0): void {
     if (!this.enabled) return;
     const now = performance.now();
@@ -590,96 +669,94 @@ class SoundEngine {
     }, 950);
 
     const power = Math.max(0.5, Math.min(1.25, intensity));
-    const base = 128 + Math.random() * 50;
+    const base = 108 + Math.random() * 44;
     const p = clamp(pan, -0.85, 0.85);
 
-    // Low sub thump + boom body
+    // Low sub thump + warm boom body
     this.tone({
       freq: base,
-      endFreq: 36 + Math.random() * 10,
+      endFreq: 40 + Math.random() * 8,
       type: 'sine',
-      duration: 0.48,
-      gain: 0.22 * power,
-      attack: 0.005,
+      duration: 0.56,
+      gain: 0.19 * power,
+      attack: 0.006,
       pan: p * 0.5,
     });
     this.tone({
-      freq: base * 0.62,
-      endFreq: 48,
+      freq: base * 0.6,
+      endFreq: 46,
       type: 'triangle',
-      duration: 0.34,
-      gain: 0.085 * power,
-      attack: 0.004,
+      duration: 0.4,
+      gain: 0.06 * power,
+      attack: 0.005,
       pan: p,
     });
 
-    // Broad crackle body
+    // Rounded low-passed smoke/body (no harsh static)
     this.noiseBurst({
-      duration: 0.55,
-      gain: 0.095 * power,
+      duration: 0.6,
+      gain: 0.075 * power,
       filter: 'lowpass',
-      freqStart: 2600,
-      freqEnd: 420,
-      q: 0.7,
-      attack: 0.003,
+      freqStart: 1500,
+      freqEnd: 260,
+      q: 0.6,
+      attack: 0.004,
       pan: p * 0.7,
     });
     this.noiseBurst({
-      duration: 0.5,
-      gain: 0.028 * power,
-      filter: 'highpass',
-      freqStart: 1900,
-      q: 0.6,
-      attack: 0.018,
+      duration: 0.45,
+      gain: 0.018 * power,
+      filter: 'bandpass',
+      freqStart: 1300,
+      freqEnd: 600,
+      q: 0.7,
+      attack: 0.03,
       delay: 0.03,
       pan: -p * 0.4,
     });
 
-    // Scattered crackling sparks across the stereo field
-    const pops = 4 + Math.floor(Math.random() * 3);
+    // Scattered soft crackles across the stereo field
+    const pops = 3 + Math.floor(Math.random() * 3);
     for (let i = 0; i < pops; i++) {
       this.noiseBurst({
-        duration: 0.05 + Math.random() * 0.05,
-        gain: 0.022 + Math.random() * 0.022,
+        duration: 0.035 + Math.random() * 0.04,
+        gain: 0.012 + Math.random() * 0.016,
         filter: 'bandpass',
-        freqStart: 1400 + Math.random() * 3000,
-        q: 2.2,
+        freqStart: 900 + Math.random() * 1400,
+        q: 1.8,
         attack: 0.002,
-        delay: 0.1 + Math.random() * 0.5,
+        delay: 0.1 + Math.random() * 0.45,
         pan: clamp(p + (Math.random() - 0.5) * 0.9, -0.9, 0.9),
       });
     }
 
-    // Airy glitter fizz tail
+    // Gentle airy glitter tail
     this.noiseBurst({
-      duration: 0.7,
-      gain: 0.014 * power,
-      filter: 'highpass',
-      freqStart: 5600,
-      q: 0.6,
-      attack: 0.09,
-      delay: 0.22,
+      duration: 0.65,
+      gain: 0.008 * power,
+      filter: 'lowpass',
+      freqStart: 3000,
+      freqEnd: 1500,
+      q: 0.5,
+      attack: 0.12,
+      delay: 0.2,
       pan: p * 0.3,
     });
 
-    // Starry shimmer tails
-    if (Math.random() < 0.65) {
-      this.tone({
-        freq: 1760 + Math.random() * 900,
-        type: 'sine',
-        duration: 0.36,
-        gain: 0.018,
-        delay: 0.05,
-        attack: 0.01,
+    // Faint starry shimmer tails
+    if (Math.random() < 0.55) {
+      this.note(1174.66 + Math.random() * 400, {
+        duration: 0.42,
+        gain: 0.011,
+        delay: 0.06,
+        attack: 0.012,
         pan: clamp(p + 0.35, -0.9, 0.9),
       });
-      this.tone({
-        freq: 2349 + Math.random() * 1200,
-        type: 'sine',
-        duration: 0.3,
-        gain: 0.013,
-        delay: 0.13,
-        attack: 0.01,
+      this.note(1567.98 + Math.random() * 500, {
+        duration: 0.36,
+        gain: 0.008,
+        delay: 0.14,
+        attack: 0.012,
         pan: clamp(p - 0.35, -0.9, 0.9),
       });
     }

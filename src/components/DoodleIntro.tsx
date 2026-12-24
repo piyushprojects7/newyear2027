@@ -14,6 +14,21 @@ interface DoodleIntroProps {
 
 type IntroPhase = 'ready' | 'playing' | 'exiting';
 
+const INTRO_STARS = [
+  { left: '10%', top: '14%', size: 3, delay: 0, color: '#f4d082' },
+  { left: '22%', top: '72%', size: 2, delay: 0.6, color: '#fff8e7' },
+  { left: '82%', top: '20%', size: 2, delay: 0.3, color: '#fda4af' },
+  { left: '88%', top: '68%', size: 3, delay: 0.9, color: '#f4d082' },
+  { left: '68%', top: '84%', size: 2, delay: 1.2, color: '#93c5fd' },
+  { left: '14%', top: '44%', size: 2, delay: 1.5, color: '#fff8e7' },
+  { left: '90%', top: '42%', size: 2, delay: 0.2, color: '#f4d082' },
+  { left: '38%', top: '10%', size: 2, delay: 1.0, color: '#fda4af' },
+  { left: '60%', top: '12%', size: 3, delay: 0.45, color: '#f4d082' },
+  { left: '30%', top: '88%', size: 2, delay: 0.8, color: '#93c5fd' },
+  { left: '76%', top: '56%', size: 2, delay: 1.35, color: '#fff8e7' },
+  { left: '6%', top: '62%', size: 2, delay: 0.25, color: '#fda4af' },
+];
+
 /**
  * Playful Google Doodle-inspired New Year intro curtain.
  * Shows 2026 waiting to be swapped for 2027. Tapping "Open your greeting"
@@ -285,6 +300,24 @@ export function DoodleIntro({ recipientName, senderName, year, onEnter }: Doodle
       <button type="button" className="doodle-skip" onClick={handleSkip} disabled={isBusy}>
         Skip
       </button>
+
+      <span className="doodle-stars" aria-hidden="true">
+        {INTRO_STARS.map((star, index) => (
+          <span
+            key={index}
+            className="doodle-star"
+            style={{
+              left: star.left,
+              top: star.top,
+              width: star.size,
+              height: star.size,
+              background: star.color,
+              boxShadow: `0 0 ${star.size * 3}px ${star.color}`,
+              animationDelay: `${star.delay}s`,
+            }}
+          />
+        ))}
+      </span>
 
       <div className="doodle-stage">
         <p className="doodle-eyebrow doodle-copy">
