@@ -12,7 +12,7 @@ export function Footer() {
           className="pp-made-by"
         >
           <img src="/piyush-projects-icon.svg" alt="Piyush Projects" width={20} height={20} />
-          <span>This is made by Piyush Projects</span>
+          <span>This is Developed by Piyush Projects</span>
         </a>
       </div>
     </footer>
