@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
-import { ArrowDownRight, ArrowRight, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { MidnightAmbient, type FireworksControls } from './components/MidnightAmbient';
 import { SparklesText } from './components/SparklesText';
 import { DoodleIntro } from './components/DoodleIntro';
+import { FortuneScratch } from './components/FortuneScratch';
 import { ShareBuilder } from './components/ShareBuilder';
 import { Footer } from './components/Footer';
 import {
@@ -96,6 +97,16 @@ function App() {
       ? `Happy New Year ${year}, ${greeting.to}`
       : `Happy New Year ${year} — Pass the Wish`;
   }, [greeting, year]);
+
+  // Lock background page scroll while the full-screen intro is open
+  useEffect(() => {
+    if (!showIntro) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showIntro]);
 
   useGSAP(
     () => {
@@ -190,8 +201,8 @@ function App() {
   const handleIntroComplete = () => {
     setShowIntro(false);
     sound.playCelebration();
-    vibrate([14, 34, 22]);
-    window.setTimeout(() => fireworksRef.current?.finale(), 180);
+    vibrate([16, 36, 22, 24, 18]);
+    fireworksRef.current?.finale();
   };
 
   return (
@@ -202,6 +213,7 @@ function App() {
           senderName={greeting.from}
           year={year}
           onEnter={handleIntroComplete}
+          onSoundEnabled={() => setSoundOn(true)}
         />
       )}
 
@@ -226,7 +238,6 @@ function App() {
             }}
             aria-label={`Back to top — Happy New Year ${year}`}
           >
-            <Sparkles size={14} aria-hidden="true" />
             <span>{year}</span>
           </a>
 
@@ -279,7 +290,7 @@ function App() {
               </h1>
 
               <p className="hero-tap-hint hero-stagger">
-                Tap anywhere to light up the sky ✨
+                Tap anywhere to launch fireworks
               </p>
             </div>
 
@@ -303,7 +314,7 @@ function App() {
                   onClick={() => handleNav('share')}
                 >
                   <span>Personalize & send</span>
-                  <ArrowRight size={17} aria-hidden="true" />
+                  <ArrowRight size={16} aria-hidden="true" />
                 </button>
 
                 <button
@@ -312,16 +323,7 @@ function App() {
                   onClick={handleLaunchFireworks}
                 >
                   <Sparkles size={16} aria-hidden="true" />
-                  <span>Light up the sky</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="btn-text-link"
-                  onClick={() => handleNav('wish')}
-                >
-                  <span>Read note</span>
-                  <ArrowDownRight size={16} aria-hidden="true" />
+                  <span>Launch fireworks</span>
                 </button>
               </div>
             </div>
@@ -364,6 +366,8 @@ function App() {
             </div>
           </div>
         </section>
+
+        <FortuneScratch recipientName={recipientDisplay} year={year} />
 
         <ShareBuilder
           key={`${greeting.to}-${greeting.from}`}

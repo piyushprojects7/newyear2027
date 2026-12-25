@@ -1,14 +1,14 @@
 /**
- * Lightweight Web Audio sound-effect engine (zero assets, fully synthesized).
- * - Lazily creates an AudioContext on the first user gesture (autoplay-safe).
- * - No-ops when muted or before audio is unlocked.
- * - Warm, musical palette: mallet/bell notes, soft low-passed air, low booms,
- *   stereo-panned fireworks and a subtle echo tail (no shrill beeps or hiss).
- * - Persists the mute preference in localStorage.
+ * Studio-balanced Web Audio sound-design engine (zero assets, fully synthesized).
+ * Tuned specifically for both phone speakers and desktop speakers:
+ * - Warm mid-bass punch (120–380Hz) so fireworks & thumps are clearly felt on phones.
+ * - Open top end (up to 9.5kHz) so chimes, melodies, and foil crackles feel crisp.
+ * - Makeup gain + DynamicsCompressor limiter keeps output loud & punchy with zero clipping.
+ * - Stereo convolution reverb (~1.7s) gives real night-sky depth.
  */
 
 const STORAGE_KEY = 'newyear-sound-enabled';
-const BASE_VOLUME = 0.56;
+const BASE_VOLUME = 1.0;
 
 interface ToneOptions {
   freq: number;
@@ -19,6 +19,7 @@ interface ToneOptions {
   delay?: number;
   attack?: number;
   pan?: number;
+  reverb?: number;
 }
 
 interface NoiseOptions {
@@ -31,18 +32,7 @@ interface NoiseOptions {
   q?: number;
   attack?: number;
   pan?: number;
-}
-
-interface NoteOptions {
-  duration?: number;
-  gain?: number;
-  delay?: number;
-  pan?: number;
-  attack?: number;
-  /** Level of the octave shimmer partial relative to the fundamental. */
-  shimmer?: number;
-  /** Level of the warm lower-octave body relative to the fundamental. */
-  body?: number;
+  reverb?: number;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
@@ -50,12 +40,13 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
   private noise: AudioBuffer | null = null;
 
   private enabled = true;
-  /** True only after a real user gesture has tried to start audio. */
   private activated = false;
   private lastClickAt = 0;
+  private lastScratchAt = 0;
   private lastLaunchAt = 0;
   private lastBurstAt = 0;
   private activeBursts = 0;
@@ -68,7 +59,7 @@ class SoundEngine {
         this.enabled = false;
       }
     } catch {
-      // Storage can be unavailable in private mode — keep sound on by default.
+      // Private mode — keep sound enabled by default.
     }
 
     if (typeof document !== 'undefined') {
@@ -90,7 +81,25 @@ class SoundEngine {
     return this.enabled;
   }
 
-  /** Call from a user gesture (pointerdown/keydown/click) to unlock audio playback. */
+  private createReverbImpulse(ctx: AudioContext): AudioBuffer {
+    const seconds = 1.7;
+    const length = Math.floor(ctx.sampleRate * seconds);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / length;
+        const env = Math.min(1, i / (ctx.sampleRate * 0.014)) * Math.pow(1 - t, 2.55);
+        const raw = Math.random() * 2 - 1;
+        lp = lp * 0.62 + raw * 0.38;
+        data[i] = lp * env;
+      }
+    }
+    return impulse;
+  }
+
   unlock(): void {
     this.activated = true;
     if (!this.enabled) return;
@@ -109,58 +118,59 @@ class SoundEngine {
 
     try {
       const ctx = new Ctor();
+
       const master = ctx.createGain();
       master.gain.value = BASE_VOLUME;
 
-      // Gentle warmth: rolls off the very top end so nothing sounds piercing.
+      // Makeup drive so melodies & fireworks come through loud and full on phone speakers
+      const makeup = ctx.createGain();
+      makeup.gain.value = 1.65;
+
+      // Open high-end warmth roll-off (preserves sparkle & crispness)
       const warm = ctx.createBiquadFilter();
       warm.type = 'lowpass';
-      warm.frequency.value = 6800;
-      warm.Q.value = 0.4;
+      warm.frequency.value = 9500;
+      warm.Q.value = 0.35;
 
+      // Punchy mid-bass warmth audible even on tiny phone speakers
+      const bodyBoost = ctx.createBiquadFilter();
+      bodyBoost.type = 'lowshelf';
+      bodyBoost.frequency.value = 180;
+      bodyBoost.gain.value = 3.5;
+
+      // Clean limiter prevents clipping on layered fireworks
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -14;
-      compressor.knee.value = 20;
-      compressor.ratio.value = 4;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.25;
+      compressor.threshold.value = -6;
+      compressor.knee.value = 8;
+      compressor.ratio.value = 8;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.18;
 
-      master.connect(warm);
-      warm.connect(compressor);
+      master.connect(makeup);
+      makeup.connect(warm);
+      warm.connect(bodyBoost);
+      bodyBoost.connect(compressor);
       compressor.connect(ctx.destination);
 
-      // Subtle stereo echo tail: gives mallets & chimes a little night-air space.
-      const send = ctx.createGain();
-      send.gain.value = 0.1;
-      master.connect(send);
+      const reverbSend = ctx.createGain();
+      reverbSend.gain.value = 0.38;
 
-      const makeEchoLine = (time: number, pan: number, feedbackAmount: number) => {
-        const delay = ctx.createDelay(1);
-        delay.delayTime.value = time;
-        const damp = ctx.createBiquadFilter();
-        damp.type = 'lowpass';
-        damp.frequency.value = 2400;
-        const feedback = ctx.createGain();
-        feedback.gain.value = feedbackAmount;
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.createReverbImpulse(ctx);
 
-        send.connect(delay);
-        delay.connect(damp);
-        damp.connect(feedback);
-        feedback.connect(delay);
+      const reverbFilter = ctx.createBiquadFilter();
+      reverbFilter.type = 'lowpass';
+      reverbFilter.frequency.value = 4200;
 
-        if (typeof ctx.createStereoPanner === 'function') {
-          const panner = ctx.createStereoPanner();
-          panner.pan.value = pan;
-          damp.connect(panner);
-          panner.connect(compressor);
-        } else {
-          damp.connect(compressor);
-        }
-      };
-      makeEchoLine(0.21, -0.5, 0.2);
-      makeEchoLine(0.33, 0.5, 0.16);
+      const reverbReturn = ctx.createGain();
+      reverbReturn.gain.value = 0.58;
 
-      // 1.5s white-noise buffer reused by every noise-based effect.
+      reverbSend.connect(convolver);
+      convolver.connect(reverbFilter);
+      reverbFilter.connect(reverbReturn);
+      reverbReturn.connect(compressor);
+
+      // 1.5s reusable white-noise buffer
       const length = Math.floor(ctx.sampleRate * 1.5);
       const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
       const data = buffer.getChannelData(0);
@@ -170,23 +180,28 @@ class SoundEngine {
 
       this.ctx = ctx;
       this.master = master;
+      this.reverbSend = reverbSend;
       this.noise = buffer;
+
+      // Synchronously prime AudioContext inside the user gesture (iOS Safari / mobile Chrome)
+      const silent = ctx.createBufferSource();
+      silent.buffer = ctx.createBuffer(1, 1, 22050);
+      silent.connect(ctx.destination);
+      silent.start(0);
 
       if (ctx.state === 'suspended' && !document.hidden) {
         void ctx.resume().catch(() => undefined);
       }
     } catch {
-      // Audio unsupported or blocked — silently disable effects.
+      // Audio unsupported or blocked.
     }
   }
 
   setEnabled(next: boolean): void {
-    const wasEnabled = this.enabled;
-
     try {
       window.localStorage.setItem(STORAGE_KEY, next ? '1' : '0');
     } catch {
-      // Ignore storage failures.
+      // Ignore storage errors.
     }
 
     if (next) {
@@ -195,41 +210,20 @@ class SoundEngine {
       const ctx = this.ctx;
       if (ctx && this.master) {
         this.master.gain.cancelScheduledValues(ctx.currentTime);
-        this.master.gain.setTargetAtTime(BASE_VOLUME, ctx.currentTime, 0.02);
+        this.master.gain.setTargetAtTime(BASE_VOLUME, ctx.currentTime, 0.015);
       }
-      if (ctx && ctx.state !== 'running') {
-        void ctx
-          .resume()
-          .then(() => {
-            if (this.enabled) this.playToggleOn();
-          })
-          .catch(() => undefined);
-      } else {
-        this.playToggleOn();
-      }
+      this.playClick();
     } else {
       const ctx = this.ctx;
-      if (wasEnabled && ctx && this.master) {
+      if (ctx && this.master) {
         const now = ctx.currentTime;
-        if (ctx.state === 'running') {
-          // Let the little "sound off" blip finish before fading the master bus
-          this.playToggleOff();
-          this.master.gain.setValueAtTime(this.master.gain.value, now);
-          this.master.gain.setTargetAtTime(0.0001, now + 0.18, 0.03);
-        } else {
-          this.master.gain.cancelScheduledValues(now);
-          this.master.gain.setTargetAtTime(0.0001, now, 0.025);
-        }
+        this.master.gain.cancelScheduledValues(now);
+        this.master.gain.setTargetAtTime(0.0001, now, 0.02);
       }
       this.enabled = false;
     }
   }
 
-  /**
-   * Returns an audio context ready for scheduling, or null if muted / not yet unlocked.
-   * Allowing a still-resuming context means the very first tap's cue isn't dropped
-   * while the browser finishes unlocking audio.
-   */
   private ready(): AudioContext | null {
     if (!this.enabled || !this.activated) return null;
     const ctx = this.ctx;
@@ -241,6 +235,33 @@ class SoundEngine {
     return ctx;
   }
 
+  private route(node: AudioNode, ctx: AudioContext, pan: number, reverbAmount: number): AudioNode[] {
+    const cleanup: AudioNode[] = [];
+    let output: AudioNode = node;
+
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = clamp(pan, -1, 1);
+      node.connect(panner);
+      output = panner;
+      cleanup.push(panner);
+    }
+
+    if (this.master) {
+      output.connect(this.master);
+    }
+
+    if (reverbAmount > 0 && this.reverbSend) {
+      const sendGain = ctx.createGain();
+      sendGain.gain.value = clamp(reverbAmount, 0, 1.35);
+      output.connect(sendGain);
+      sendGain.connect(this.reverbSend);
+      cleanup.push(sendGain);
+    }
+
+    return cleanup;
+  }
+
   private tone(options: ToneOptions): void {
     const ctx = this.ready();
     if (!ctx || !this.master) return;
@@ -248,7 +269,7 @@ class SoundEngine {
     const t0 = ctx.currentTime + (options.delay ?? 0);
     const duration = Math.max(0.02, options.duration);
     const attack = Math.min(options.attack ?? 0.008, duration * 0.5);
-    const peak = Math.max(0.0002, options.gain ?? 0.06);
+    const peak = Math.max(0.0002, options.gain ?? 0.12);
 
     const osc = ctx.createOscillator();
     osc.type = options.type ?? 'sine';
@@ -263,25 +284,15 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
 
     osc.connect(gain);
-    let tail: AudioNode = gain;
-    const pan = options.pan ?? 0;
-    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = clamp(pan, -1, 1);
-      gain.connect(panner);
-      panner.connect(this.master);
-      tail = panner;
-    } else {
-      gain.connect(this.master);
-    }
+    const extras = this.route(gain, ctx, options.pan ?? 0, options.reverb ?? 0.24);
 
     osc.start(t0);
-    osc.stop(t0 + duration + 0.04);
+    osc.stop(t0 + duration + 0.06);
     osc.onended = () => {
       try {
         osc.disconnect();
         gain.disconnect();
-        if (tail !== gain) tail.disconnect();
+        extras.forEach((n) => n.disconnect());
       } catch {
         // Already disconnected.
       }
@@ -293,9 +304,9 @@ class SoundEngine {
     if (!ctx || !this.master || !this.noise) return;
 
     const t0 = ctx.currentTime + (options.delay ?? 0);
-    const duration = Math.max(0.02, options.duration);
-    const attack = Math.min(options.attack ?? 0.01, duration * 0.6);
-    const peak = Math.max(0.0002, options.gain ?? 0.06);
+    const duration = Math.max(0.015, options.duration);
+    const attack = Math.min(options.attack ?? 0.008, duration * 0.6);
+    const peak = Math.max(0.0002, options.gain ?? 0.1);
 
     const source = ctx.createBufferSource();
     source.buffer = this.noise;
@@ -316,348 +327,207 @@ class SoundEngine {
 
     source.connect(filter);
     filter.connect(gain);
-    let tail: AudioNode = gain;
-    const pan = options.pan ?? 0;
-    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = clamp(pan, -1, 1);
-      gain.connect(panner);
-      panner.connect(this.master);
-      tail = panner;
-    } else {
-      gain.connect(this.master);
-    }
+    const extras = this.route(gain, ctx, options.pan ?? 0, options.reverb ?? 0.28);
 
     source.start(t0, Math.random() * 0.6);
-    source.stop(t0 + duration + 0.05);
+    source.stop(t0 + duration + 0.06);
     source.onended = () => {
       try {
         source.disconnect();
         filter.disconnect();
         gain.disconnect();
-        if (tail !== gain) tail.disconnect();
+        extras.forEach((n) => n.disconnect());
       } catch {
         // Already disconnected.
       }
     };
   }
 
-  /**
-   * Warm mallet/bell note: sine fundamental + quiet octave shimmer + soft
-   * sub-octave body. Tiny random detune keeps repeated notes organic.
-   */
-  private note(freq: number, options: NoteOptions = {}): void {
-    const duration = options.duration ?? 0.42;
-    const gain = options.gain ?? 0.045;
-    const delay = options.delay ?? 0;
-    const pan = options.pan ?? 0;
-    const attack = options.attack ?? 0.007;
-    const f = freq * (1 + (Math.random() - 0.5) * 0.006);
+  /** Rich music-box / celesta note with warm 2x and gentle 3x harmonics. */
+  private celesta(freq: number, duration: number, gain: number, delay = 0, pan = 0): void {
+    this.tone({ freq, type: 'sine', duration, gain, delay, attack: 0.01, pan, reverb: 0.65 });
+    this.tone({ freq: freq * 2, type: 'triangle', duration: duration * 0.55, gain: gain * 0.28, delay, attack: 0.008, pan, reverb: 0.72 });
+    this.tone({ freq: freq * 3, type: 'sine', duration: duration * 0.28, gain: gain * 0.09, delay, attack: 0.006, pan, reverb: 0.78 });
+  }
 
-    this.tone({ freq: f, type: 'sine', duration, gain, delay, attack, pan });
-    this.tone({
-      freq: f * 2,
-      type: 'sine',
-      duration: duration * 0.52,
-      gain: gain * (options.shimmer ?? 0.22),
-      delay,
-      attack,
-      pan,
-    });
-    if (freq >= 180) {
+  /** Lush warm string/pad swell. */
+  private warmPad(freqs: number[], duration = 2.1, gain = 0.075, delay = 0): void {
+    freqs.forEach((freq, i) => {
+      const pan = (i - (freqs.length - 1) / 2) * 0.24;
       this.tone({
-        freq: f * 0.5,
+        freq,
         type: 'triangle',
-        duration: duration * 0.48,
-        gain: gain * (options.body ?? 0.3),
-        delay,
-        attack,
+        duration,
+        gain: gain * (i === 0 ? 1.15 : 0.78),
+        delay: delay + i * 0.025,
+        attack: 0.16,
         pan,
+        reverb: 0.74,
       });
-    }
-  }
-
-  /** Marimba-like note: soft mallet transient + warm bell note. */
-  private mallet(freq: number, options: NoteOptions = {}): void {
-    this.note(freq, { duration: 0.34, ...options });
-    this.noiseBurst({
-      duration: 0.022,
-      gain: Math.min(0.009, (options.gain ?? 0.04) * 0.2),
-      filter: 'lowpass',
-      freqStart: Math.min(2200, Math.max(700, freq * 2.8)),
-      q: 0.8,
-      attack: 0.001,
-      delay: options.delay ?? 0,
-      pan: options.pan ?? 0,
     });
   }
 
-  /** Soft low-passed air / wind layer (never a hissy static burst). */
-  private air(
-    options: Pick<NoiseOptions, 'duration' | 'gain' | 'delay' | 'freqStart' | 'freqEnd' | 'attack' | 'pan'> & {
-      q?: number;
-      filter?: BiquadFilterType;
-    }
-  ): void {
-    this.noiseBurst({
-      duration: options.duration,
-      gain: options.gain,
-      delay: options.delay,
-      filter: options.filter ?? 'bandpass',
-      freqStart: options.freqStart,
-      freqEnd: options.freqEnd,
-      q: options.q ?? 0.6,
-      attack: options.attack ?? 0.08,
-      pan: options.pan,
-    });
-  }
-
-  /** Soft wooden tick for primary buttons and small controls. */
+  /** Crisp, audible UI tap. */
   playClick(): void {
     if (!this.enabled) return;
     const now = performance.now();
-    if (now - this.lastClickAt < 40) return;
+    if (now - this.lastClickAt < 45) return;
     this.lastClickAt = now;
-    this.mallet(523.25, { duration: 0.13, gain: 0.034, attack: 0.004 });
-    this.tone({ freq: 329.63, type: 'triangle', duration: 0.08, gain: 0.012, attack: 0.003 });
+    this.noiseBurst({
+      duration: 0.024,
+      gain: 0.09,
+      filter: 'bandpass',
+      freqStart: 1450,
+      q: 1.3,
+      attack: 0.002,
+      reverb: 0.1,
+    });
+    this.tone({ freq: 240, endFreq: 130, type: 'sine', duration: 0.05, gain: 0.085, attack: 0.002, reverb: 0.05 });
   }
 
-  /** Two-note mallet lift for jumping between sections. */
-  playNav(): void {
+  /** Soft metallic foil scratch sound for the fortune card. */
+  playScratch(): void {
     if (!this.enabled) return;
     const now = performance.now();
-    if (now - this.lastClickAt < 70) return;
-    this.lastClickAt = now;
-    this.air({ duration: 0.36, gain: 0.011, freqStart: 320, freqEnd: 1100, q: 0.55, attack: 0.12 });
-    this.mallet(659.25, { duration: 0.36, gain: 0.038, delay: 0.01, pan: -0.12 });
-    this.mallet(987.77, { duration: 0.44, gain: 0.03, delay: 0.09, pan: 0.12 });
-  }
-
-  /** Quick mallet riffle + rising pentatonic run for "Surprise me". */
-  playShuffle(): void {
-    if (!this.enabled) return;
-    for (let i = 0; i < 4; i++) {
-      this.noiseBurst({
-        duration: 0.022,
-        gain: 0.007,
-        filter: 'lowpass',
-        freqStart: 1500 + i * 260,
-        q: 0.8,
-        attack: 0.002,
-        delay: i * 0.034,
-        pan: (i - 1.5) * 0.16,
-      });
-    }
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, index) => {
-      this.mallet(freq, {
-        duration: 0.26 + index * 0.02,
-        gain: 0.034 - index * 0.002,
-        delay: 0.05 + index * 0.052,
-        pan: (index - 1.5) * 0.12,
-      });
+    if (now - this.lastScratchAt < 42) return;
+    this.lastScratchAt = now;
+    this.noiseBurst({
+      duration: 0.036,
+      gain: 0.065,
+      filter: 'bandpass',
+      freqStart: 2400 + Math.random() * 1400,
+      q: 1.8,
+      attack: 0.004,
+      reverb: 0.12,
     });
   }
 
-  /** Gentle falling two-note mallet when muting sound effects. */
-  playToggleOff(): void {
-    if (!this.enabled) return;
-    this.mallet(783.99, { duration: 0.24, gain: 0.034 });
-    this.mallet(587.33, { duration: 0.32, gain: 0.028, delay: 0.08 });
+  playNav(): void {
+    this.playClick();
   }
 
-  /** Soft single mallet note for wish suggestions. */
   playChip(): void {
     if (!this.enabled) return;
-    this.mallet(880, { duration: 0.28, gain: 0.036 });
-    this.mallet(1318.51, { duration: 0.32, gain: 0.02, delay: 0.058 });
+    this.celesta(659.25, 0.24, 0.09, 0, 0);
   }
 
-  /** Rising three-note mallet chime when sound is switched on. */
-  playToggleOn(): void {
+  playShuffle(): void {
     if (!this.enabled) return;
-    [587.33, 880, 1174.66].forEach((freq, index) => {
-      this.mallet(freq, {
-        duration: 0.38 + index * 0.04,
-        gain: 0.035 - index * 0.004,
-        delay: index * 0.075,
-      });
+    [523.25, 659.25, 783.99].forEach((f, i) => {
+      this.celesta(f, 0.28, 0.09, i * 0.055, (i - 1) * 0.2);
     });
   }
 
-  /** Soft breath of air + rising two-note swell for the curtain lifting. */
+  playToggleOn(): void {
+    this.playClick();
+  }
+
+  playToggleOff(): void {
+    // Silent mute
+  }
+
+  /** Lush, loud-and-proud ~1.95s New Year opening celesta + pad melody. */
+  playOpeningMelody(): void {
+    if (!this.enabled) return;
+
+    // Warm grounding chord underneath the whole phrase
+    this.warmPad([130.81, 196.0, 261.63], 2.35, 0.068, 0);
+
+    // Classic joyous midnight motif in C major
+    const motif: { f: number; t: number; d: number; g: number }[] = [
+      { f: 392.0, t: 0.03, d: 0.38, g: 0.14 },  // G4
+      { f: 523.25, t: 0.26, d: 0.48, g: 0.17 }, // C5
+      { f: 523.25, t: 0.54, d: 0.32, g: 0.14 }, // C5
+      { f: 659.25, t: 0.76, d: 0.48, g: 0.17 }, // E5
+      { f: 587.33, t: 1.02, d: 0.34, g: 0.15 }, // D5
+      { f: 523.25, t: 1.22, d: 0.34, g: 0.15 }, // C5
+      { f: 659.25, t: 1.44, d: 0.4, g: 0.17 },  // E5
+      { f: 783.99, t: 1.66, d: 0.92, g: 0.2 },  // G5 (big glowing final note)
+    ];
+
+    motif.forEach(({ f, t, d, g }, i) => {
+      const pan = (i - 3.5) * 0.11;
+      this.celesta(f, d, g, t, pan);
+    });
+
+    // Big warm resolving swell right under the final G5 before fireworks explode!
+    this.warmPad([196.0, 261.63, 329.63, 523.25], 1.25, 0.075, 1.56);
+  }
+
   playWhoosh(): void {
     if (!this.enabled) return;
-    this.air({ duration: 0.78, gain: 0.028, freqStart: 340, freqEnd: 1500, q: 0.55, attack: 0.22 });
-    this.tone({ freq: 196, endFreq: 392, type: 'sine', duration: 0.64, gain: 0.024, attack: 0.18 });
-    this.mallet(587.33, { duration: 0.52, gain: 0.022, delay: 0.08 });
-    this.mallet(880, { duration: 0.58, gain: 0.017, delay: 0.19 });
-  }
-
-  /** --- Opening animation: 2026 → 2027 swap cues --------------------------- */
-
-  /** Soft rising three-note marimba "ready?" during the anticipation squash. */
-  playDigitWindup(): void {
-    if (!this.enabled) return;
-    [523.25, 587.33, 698.46].forEach((freq, index) => {
-      this.mallet(freq, {
-        duration: 0.18,
-        gain: 0.03 + index * 0.003,
-        delay: index * 0.048,
-        attack: 0.005,
-      });
-    });
-    this.air({ duration: 0.24, gain: 0.009, freqStart: 280, freqEnd: 900, q: 0.55, attack: 0.1 });
-  }
-
-  /** Bouncy falling mallet pair + soft puff as the old 6 hops away. */
-  playDigitOut(): void {
-    if (!this.enabled) return;
-    this.mallet(783.99, { duration: 0.26, gain: 0.04, attack: 0.004 });
-    this.mallet(587.33, { duration: 0.34, gain: 0.034, delay: 0.09, attack: 0.004 });
-    this.tone({ freq: 392, endFreq: 293.66, type: 'triangle', duration: 0.3, gain: 0.022, delay: 0.02, attack: 0.012 });
-    this.air({ duration: 0.36, gain: 0.018, freqStart: 950, freqEnd: 320, q: 0.55, attack: 0.06 });
-  }
-
-  /** Velvety falling glissando + two soft mallets as the golden 7 drops in. */
-  playDigitDrop(): void {
-    if (!this.enabled) return;
-    this.tone({ freq: 880, endFreq: 587.33, type: 'sine', duration: 0.4, gain: 0.023, attack: 0.06 });
-    this.mallet(783.99, { duration: 0.3, gain: 0.027, delay: 0.06, pan: -0.1 });
-    this.mallet(659.25, { duration: 0.32, gain: 0.025, delay: 0.155, pan: 0.1 });
-    this.air({ duration: 0.42, gain: 0.02, freqStart: 1500, freqEnd: 420, q: 0.55, attack: 0.1 });
-  }
-
-  /** Soft thump + warm G-major mallet/bell cascade as the 7 lands. */
-  playDigitLand(): void {
-    if (!this.enabled) return;
-    // Low, rounded impact (felt more than heard)
-    this.tone({ freq: 110, endFreq: 46, type: 'sine', duration: 0.36, gain: 0.12, attack: 0.004 });
-    this.tone({ freq: 82, endFreq: 42, type: 'triangle', duration: 0.28, gain: 0.036, attack: 0.004 });
     this.noiseBurst({
-      duration: 0.22,
-      gain: 0.032,
-      filter: 'lowpass',
-      freqStart: 620,
-      freqEnd: 160,
-      q: 0.6,
-      attack: 0.004,
+      duration: 0.65,
+      gain: 0.12,
+      filter: 'bandpass',
+      freqStart: 280,
+      freqEnd: 1150,
+      q: 0.65,
+      attack: 0.16,
+      reverb: 0.62,
     });
-
-    // G major arpeggio: G4 - B4 - D5 - G5
-    [392, 493.88, 587.33, 783.99].forEach((freq, index) => {
-      this.note(freq, {
-        duration: 0.62 + index * 0.04,
-        gain: 0.044 - index * 0.003,
-        delay: 0.014 + index * 0.058,
-        attack: 0.008,
-        pan: (index - 1.5) * 0.08,
-      });
-    });
-    this.mallet(1174.66, { duration: 0.5, gain: 0.017, delay: 0.25, pan: 0.12 });
-    this.mallet(1567.98, { duration: 0.46, gain: 0.011, delay: 0.34, pan: -0.12 });
-    this.air({ duration: 0.5, gain: 0.008, freqStart: 1800, freqEnd: 3600, q: 0.6, attack: 0.16, delay: 0.08 });
   }
 
-  /** --- Celebration & sharing cues ----------------------------------------- */
-
-  /** Warm pentatonic mallet arpeggio for link copied / shared. */
+  /** Joyous bright chord when copying, downloading, or revealing a fortune. */
   playSuccess(): void {
     if (!this.enabled) return;
-    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, index) => {
-      this.note(freq, {
-        duration: 0.48 + index * 0.02,
-        gain: 0.042 - index * 0.003,
-        delay: index * 0.068,
-        attack: 0.006,
-        pan: (index - 2) * 0.08,
-      });
-    });
-    this.note(1567.98, { duration: 0.56, gain: 0.02, delay: 0.32 });
-    this.air({ duration: 0.34, gain: 0.01, freqStart: 500, freqEnd: 1800, q: 0.55, attack: 0.09, delay: 0.04 });
+    this.celesta(523.25, 0.48, 0.12, 0, -0.18);
+    this.celesta(659.25, 0.52, 0.12, 0.06, 0);
+    this.celesta(783.99, 0.62, 0.13, 0.12, 0.18);
+    this.celesta(1046.5, 0.78, 0.11, 0.19, 0);
   }
 
-  /** Share button: soft air swell + bright mallet chord. */
   playShare(): void {
-    if (!this.enabled) return;
-    this.air({ duration: 0.38, gain: 0.015, freqStart: 420, freqEnd: 1600, q: 0.55, attack: 0.09 });
-    [659.25, 783.99, 987.77, 1174.66].forEach((freq, index) => {
-      this.note(freq, {
-        duration: 0.46,
-        gain: 0.04 - index * 0.003,
-        delay: 0.03 + index * 0.055,
-        attack: 0.006,
-        pan: (index - 1.5) * 0.1,
-      });
-    });
+    this.playSuccess();
   }
 
-  /** Warm chime cascade for opening the greeting. */
   playCelebration(): void {
     if (!this.enabled) return;
-    this.air({ duration: 0.85, gain: 0.02, freqStart: 300, freqEnd: 1300, q: 0.55, attack: 0.2 });
-    // Warm foundation
-    this.tone({ freq: 130.81, type: 'triangle', duration: 1.1, gain: 0.032, attack: 0.06 });
-    this.tone({ freq: 196, type: 'triangle', duration: 1.0, gain: 0.024, delay: 0.04, attack: 0.06 });
-
-    const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1318.51];
-    notes.forEach((freq, index) => {
-      const delay = 0.05 + index * 0.07;
-      this.note(freq, {
-        duration: 0.68 + index * 0.02,
-        gain: 0.038 - index * 0.0025,
-        delay,
-        attack: 0.01,
-        pan: (index - 3) * 0.07,
-      });
-    });
-    this.note(1567.98, { duration: 0.62, gain: 0.016, delay: 0.64 });
+    this.warmPad([130.81, 196.0, 261.63, 329.63], 1.9, 0.08, 0);
+    this.celesta(523.25, 0.6, 0.13, 0.05, -0.2);
+    this.celesta(783.99, 0.68, 0.13, 0.14, 0.2);
+    this.celesta(1046.5, 0.85, 0.14, 0.24, 0);
   }
 
-  /** --- Fireworks cues ----------------------------------------------------- */
+  /** --- Loud, Punchy Phone-Friendly Fireworks ------------------------------ */
 
-  /** Soft rising air swell + low whistle when a firework shell lifts off. */
+  /** Hollow mortar tube kick + smooth rising rush. */
   playFireworkLaunch(pan = 0): void {
     if (!this.enabled) return;
     const now = performance.now();
-    if (now - this.lastLaunchAt < 100) return;
+    if (now - this.lastLaunchAt < 105) return;
     this.lastLaunchAt = now;
 
     const p = clamp(pan, -0.85, 0.85);
-    this.air({
-      duration: 0.7,
-      gain: 0.022,
-      freqStart: 260 + Math.random() * 80,
-      freqEnd: 1100 + Math.random() * 250,
-      q: 0.55,
-      attack: 0.22,
-      pan: p,
-    });
     this.tone({
-      freq: 280 + Math.random() * 60,
-      endFreq: 720 + Math.random() * 120,
+      freq: 210 + Math.random() * 25,
+      endFreq: 72,
       type: 'sine',
-      duration: 0.66,
-      gain: 0.02,
-      attack: 0.16,
-      pan: p * 0.8,
+      duration: 0.2,
+      gain: 0.24,
+      attack: 0.004,
+      pan: p,
+      reverb: 0.5,
     });
-    this.tone({
-      freq: 140 + Math.random() * 30,
-      endFreq: 360,
-      type: 'triangle',
+    this.noiseBurst({
       duration: 0.62,
-      gain: 0.012,
-      attack: 0.18,
-      pan: p * 0.6,
+      gain: 0.085,
+      filter: 'bandpass',
+      freqStart: 320 + Math.random() * 80,
+      freqEnd: 1350 + Math.random() * 260,
+      q: 0.75,
+      attack: 0.14,
+      pan: p,
+      reverb: 0.48,
     });
   }
 
-  /** Deep rounded boom + soft crackle + faint sparkle when a shell bursts. */
+  /** Full-bodied boom audible on BOTH phone speakers and subwoofers + crisp crackle. */
   playFireworkBurst(intensity = 1, pan = 0): void {
     if (!this.enabled) return;
     const now = performance.now();
-    if (now - this.lastBurstAt < 85) return;
-    if (this.activeBursts >= 4) return;
+    if (now - this.lastBurstAt < 60) return;
+    if (this.activeBursts >= 6) return;
     this.lastBurstAt = now;
 
     const ctx = this.ready();
@@ -668,96 +538,62 @@ class SoundEngine {
       this.activeBursts = Math.max(0, this.activeBursts - 1);
     }, 950);
 
-    const power = Math.max(0.5, Math.min(1.25, intensity));
-    const base = 108 + Math.random() * 44;
+    const power = clamp(intensity, 0.55, 1.35);
+    const base = 155 + Math.random() * 35;
     const p = clamp(pan, -0.85, 0.85);
 
-    // Low sub thump + warm boom body
+    // 1. Mid-bass punch (cuts right through tiny phone speakers!)
     this.tone({
       freq: base,
-      endFreq: 40 + Math.random() * 8,
+      endFreq: 48 + Math.random() * 10,
       type: 'sine',
-      duration: 0.56,
-      gain: 0.19 * power,
-      attack: 0.006,
-      pan: p * 0.5,
-    });
-    this.tone({
-      freq: base * 0.6,
-      endFreq: 46,
-      type: 'triangle',
-      duration: 0.4,
-      gain: 0.06 * power,
-      attack: 0.005,
-      pan: p,
-    });
-
-    // Rounded low-passed smoke/body (no harsh static)
-    this.noiseBurst({
-      duration: 0.6,
-      gain: 0.075 * power,
-      filter: 'lowpass',
-      freqStart: 1500,
-      freqEnd: 260,
-      q: 0.6,
+      duration: 0.58,
+      gain: 0.42 * power,
       attack: 0.004,
-      pan: p * 0.7,
-    });
-    this.noiseBurst({
-      duration: 0.45,
-      gain: 0.018 * power,
-      filter: 'bandpass',
-      freqStart: 1300,
-      freqEnd: 600,
-      q: 0.7,
-      attack: 0.03,
-      delay: 0.03,
-      pan: -p * 0.4,
+      pan: p * 0.45,
+      reverb: 0.72,
     });
 
-    // Scattered soft crackles across the stereo field
-    const pops = 3 + Math.floor(Math.random() * 3);
+    // 2. Crisp air snap / blast crack
+    this.noiseBurst({
+      duration: 0.68,
+      gain: 0.28 * power,
+      filter: 'lowpass',
+      freqStart: 2400,
+      freqEnd: 260,
+      q: 0.55,
+      attack: 0.003,
+      pan: p * 0.65,
+      reverb: 0.85,
+    });
+
+    // 3. Distant rolling thunder tail
+    this.noiseBurst({
+      duration: 1.05,
+      gain: 0.1 * power,
+      filter: 'lowpass',
+      freqStart: 480,
+      freqEnd: 110,
+      q: 0.45,
+      attack: 0.08,
+      delay: 0.06,
+      pan: -p * 0.35,
+      reverb: 0.95,
+    });
+
+    // 4. Sparkling stereo crackle pops
+    const pops = 6 + Math.floor(Math.random() * 4);
     for (let i = 0; i < pops; i++) {
       this.noiseBurst({
-        duration: 0.035 + Math.random() * 0.04,
-        gain: 0.012 + Math.random() * 0.016,
+        duration: 0.022 + Math.random() * 0.036,
+        gain: (0.048 + Math.random() * 0.042) * power,
         filter: 'bandpass',
-        freqStart: 900 + Math.random() * 1400,
-        q: 1.8,
+        freqStart: 1200 + Math.random() * 2800,
+        q: 1.65,
         attack: 0.002,
-        delay: 0.1 + Math.random() * 0.45,
-        pan: clamp(p + (Math.random() - 0.5) * 0.9, -0.9, 0.9),
-      });
-    }
-
-    // Gentle airy glitter tail
-    this.noiseBurst({
-      duration: 0.65,
-      gain: 0.008 * power,
-      filter: 'lowpass',
-      freqStart: 3000,
-      freqEnd: 1500,
-      q: 0.5,
-      attack: 0.12,
-      delay: 0.2,
-      pan: p * 0.3,
-    });
-
-    // Faint starry shimmer tails
-    if (Math.random() < 0.55) {
-      this.note(1174.66 + Math.random() * 400, {
-        duration: 0.42,
-        gain: 0.011,
-        delay: 0.06,
-        attack: 0.012,
-        pan: clamp(p + 0.35, -0.9, 0.9),
-      });
-      this.note(1567.98 + Math.random() * 500, {
-        duration: 0.36,
-        gain: 0.008,
-        delay: 0.14,
-        attack: 0.012,
-        pan: clamp(p - 0.35, -0.9, 0.9),
+        delay: 0.08 + Math.random() * 0.52,
+        pan: clamp(p + (Math.random() - 0.5) * 1.15, -0.92, 0.92),
+        reverb: 0.52,
       });
     }
   }

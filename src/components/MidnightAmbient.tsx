@@ -186,8 +186,8 @@ export function MidnightAmbient({ scrollProgressRef, controlsRef, year }: Midnig
     const shockwaves: Shockwave[] = [];
     const shootingStars: ShootingStar[] = [];
     const pendingLaunches: PendingLaunch[] = [];
-    const maxSparks = lowPower ? 380 : isMobile ? 600 : 1400;
-    const maxRockets = lowPower ? 3 : isMobile ? 4 : 6;
+    const maxSparks = lowPower ? 520 : isMobile ? 820 : 1800;
+    const maxRockets = lowPower ? 5 : isMobile ? 7 : 10;
     const maxSparkTrail = isMobile ? 4 : 6;
 
     const spawnBurst = (x: number, y: number, paletteIdx?: number, scale = 1) => {
@@ -325,15 +325,33 @@ export function MidnightAmbient({ scrollProgressRef, controlsRef, year }: Midnig
 
     const spawnFinale = () => {
       const now = performance.now();
-      // Instant center bloom so the volley feels immediate
-      spawnBurst(width * 0.5, height * 0.27, 0, isMobile ? 0.95 : 1.08);
-      sound.playFireworkBurst(1.05, 0);
+      const s = isMobile ? 0.96 : 1.16;
 
-      spawnRocket(width * 0.24, height * 0.32, { paletteIdx: 1, scale: 1.02 });
+      // Beat 0: Instant triple-shell grand opening bloom across the sky
+      spawnBurst(width * 0.5, height * 0.26, 0, s * 1.08);
+      sound.playFireworkBurst(1.15, 0);
+
+      window.setTimeout(() => {
+        spawnBurst(width * 0.24, height * 0.3, 1, s * 0.95);
+        sound.playFireworkBurst(1.0, -0.5);
+      }, 150);
+
+      window.setTimeout(() => {
+        spawnBurst(width * 0.76, height * 0.28, 2, s * 0.95);
+        sound.playFireworkBurst(1.0, 0.5);
+      }, 290);
+
+      // Beat 1: Rapid ascending sweep of rockets
+      spawnRocket(width * 0.16, height * 0.24, { paletteIdx: 0, scale: 1.05 });
       pendingLaunches.push(
-        { fireAt: now + 160, x: width * 0.76, y: height * 0.25, paletteIdx: 2 },
-        { fireAt: now + 340, x: width * 0.36, y: height * 0.2, paletteIdx: 4 },
-        { fireAt: now + 520, x: width * 0.64, y: height * 0.35, paletteIdx: 3 }
+        { fireAt: now + 180, x: width * 0.38, y: height * 0.19, paletteIdx: 4 },
+        { fireAt: now + 320, x: width * 0.62, y: height * 0.22, paletteIdx: 1 },
+        { fireAt: now + 460, x: width * 0.84, y: height * 0.27, paletteIdx: 3 },
+        // Beat 2: Big rhythmic second climax
+        { fireAt: now + 780, x: width * 0.3, y: height * 0.28, paletteIdx: 2 },
+        { fireAt: now + 900, x: width * 0.7, y: height * 0.22, paletteIdx: 0 },
+        { fireAt: now + 1080, x: width * 0.5, y: height * 0.17, paletteIdx: 3 },
+        { fireAt: now + 1260, x: width * 0.44, y: height * 0.34, paletteIdx: 1 }
       );
     };
 

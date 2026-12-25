@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, Copy, Eye, Send, Share2, Shuffle } from 'lucide-react';
+import { Check, Copy, Download, Eye, Send, Share2, Shuffle } from 'lucide-react';
+import { downloadStoryCard } from '../utils/storyCard';
 import {
   buildShareMessage,
   buildShareUrl,
@@ -300,6 +301,25 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
             <p className="share-hint">Type a friend’s name to unlock your personal link.</p>
           )}
 
+          <button
+            type="button"
+            className="btn-outline"
+            onClick={() => {
+              sound.unlock();
+              sound.playSuccess();
+              vibrate(10);
+              downloadStoryCard({
+                recipientName: trimmedFriend || greeting.to || 'Friend',
+                senderName: trimmedSender || greeting.from,
+                note: trimmedNote || greeting.note,
+                year,
+              });
+            }}
+          >
+            <Download size={16} aria-hidden="true" />
+            <span>Save Story Card</span>
+          </button>
+
           {isReady && (
             <div className="link-strip">
               <span className="link-strip-url" title={shareUrl}>
@@ -346,6 +366,25 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
               <span className="postcard-dot" aria-hidden="true" />
             </div>
           </div>
+
+          <button
+            type="button"
+            className="btn-outline"
+            onClick={() => {
+              sound.unlock();
+              sound.playSuccess();
+              vibrate(10);
+              downloadStoryCard({
+                recipientName: trimmedFriend || greeting.to || 'Friend',
+                senderName: trimmedSender || greeting.from,
+                note: trimmedNote || greeting.note,
+                year,
+              });
+            }}
+          >
+            <Download size={16} aria-hidden="true" />
+            <span>Save Story Card</span>
+          </button>
 
           {isReady && (
             <button
