@@ -301,25 +301,6 @@ export function ShareBuilder({ greeting, onPreviewGreeting, onCelebrate }: Share
             <p className="share-hint">Type a friend’s name to unlock your personal link.</p>
           )}
 
-          <button
-            type="button"
-            className="btn-outline"
-            onClick={() => {
-              sound.unlock();
-              sound.playSuccess();
-              vibrate(10);
-              downloadStoryCard({
-                recipientName: trimmedFriend || greeting.to || 'Friend',
-                senderName: trimmedSender || greeting.from,
-                note: trimmedNote || greeting.note,
-                year,
-              });
-            }}
-          >
-            <Download size={16} aria-hidden="true" />
-            <span>Save Story Card</span>
-          </button>
-
           {isReady && (
             <div className="link-strip">
               <span className="link-strip-url" title={shareUrl}>

@@ -50,6 +50,8 @@ class SoundEngine {
   private lastLaunchAt = 0;
   private lastBurstAt = 0;
   private activeBursts = 0;
+  private customMelody: HTMLAudioElement | null = null;
+  private customMelodyAvailable: boolean | null = null;
 
   constructor() {
     if (typeof window === 'undefined') return;
@@ -103,6 +105,18 @@ class SoundEngine {
   unlock(): void {
     this.activated = true;
     if (!this.enabled) return;
+
+    // Prime optional real recorded melody file (/audio/melody.mp3) if user adds one
+    if (this.customMelodyAvailable === null && typeof Audio !== 'undefined') {
+      this.customMelodyAvailable = false;
+      const audio = new Audio('/audio/melody.mp3');
+      audio.preload = 'auto';
+      audio.addEventListener('canplaythrough', () => {
+        this.customMelody = audio;
+        this.customMelodyAvailable = true;
+      }, { once: true });
+      audio.load();
+    }
 
     if (this.ctx) {
       if (this.ctx.state === 'suspended' && !document.hidden) {
@@ -426,9 +440,20 @@ class SoundEngine {
     // Silent mute
   }
 
-  /** Lush, loud-and-proud ~1.95s New Year opening celesta + pad melody. */
+  /** Lush, loud-and-proud ~1.95s New Year opening melody (uses /audio/melody.mp3 if provided). */
   playOpeningMelody(): void {
     if (!this.enabled) return;
+
+    if (this.customMelody && this.customMelodyAvailable) {
+      try {
+        this.customMelody.currentTime = 0;
+        this.customMelody.volume = 0.92;
+        void this.customMelody.play().catch(() => undefined);
+        return;
+      } catch {
+        // Fall through to synthesized melody
+      }
+    }
 
     // Warm grounding chord underneath the whole phrase
     this.warmPad([130.81, 196.0, 261.63], 2.35, 0.068, 0);
